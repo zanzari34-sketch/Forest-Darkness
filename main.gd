@@ -2530,8 +2530,8 @@ func spawn_desert_mob(is_snake: bool, is_debug_spawn: bool = false) -> void:
 	enemy.set_meta("bubble_shield_recharge", 0.0)
 	var body_shape := CollisionShape3D.new()
 	var body_capsule := CapsuleShape3D.new()
-	body_capsule.radius = 0.40 if not is_snake else 0.34
-	body_capsule.height = 1.2 if not is_snake else 1.45
+	body_capsule.radius = 0.40 if not is_snake else 0.43
+	body_capsule.height = 1.2 if not is_snake else 2.0
 	body_shape.shape = body_capsule
 	body_shape.position.y = body_capsule.height * 0.5
 	enemy.add_child(body_shape)
@@ -2543,7 +2543,7 @@ func spawn_desert_mob(is_snake: bool, is_debug_spawn: bool = false) -> void:
 		var scorpion_parts := make_desert_scorpion_model(enemy, rare_traits, is_super_rare)
 		enemy.set_meta("scorpion_legs", scorpion_parts.legs)
 		enemy.set_meta("scorpion_claws", scorpion_parts.claws)
-		enemy.set_meta("sand_grains", scorpion_parts.grains)
+		enemy.set_meta("sand_aura_visual", scorpion_parts.sand_aura)
 	if not rare_traits.is_empty():
 		var ability_names := {
 			"sand_aura": "ПЕСЧАНЫЙ ВИХРЬ",
@@ -2566,7 +2566,7 @@ func spawn_desert_mob(is_snake: bool, is_debug_spawn: bool = false) -> void:
 		var ability_label := Label3D.new()
 		ability_label.name = "DesertRareAbilityLabel"
 		ability_label.text = ability_text
-		ability_label.position = Vector3(0, 1.50 if is_snake else 1.68, 0)
+		ability_label.position = Vector3(0, 2.12 if is_snake else 1.68, 0)
 		ability_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		ability_label.font_size = 26
 		ability_label.pixel_size = 0.006
@@ -2635,34 +2635,135 @@ func make_desert_scorpion_model(parent: Node3D, rare_traits: Array[String], is_s
 	tail.add_child(stinger)
 	add_ball(parent, Vector3(-0.15, 0.67, -0.75), Vector3(0.08, 0.08, 0.06), eye_mat)
 	add_ball(parent, Vector3(0.15, 0.67, -0.75), Vector3(0.08, 0.08, 0.06), eye_mat)
-	var grains: Array[MeshInstance3D] = []
+	var sand_aura: Node3D
 	if rare_traits.has("sand_aura"):
-		for i in range(7):
-			var grain := add_ball(parent, Vector3.ZERO, Vector3(0.11, 0.10, 0.11), material(Color("d7a646"), 0.62, true))
-			grain.set_meta("orbit_angle", TAU * float(i) / 7.0)
-			grain.set_meta("orbit_height", 0.36 + float(i % 3) * 0.17)
-			grains.append(grain)
-	return {"legs": legs, "claws": claws, "grains": grains}
+		sand_aura = make_sandstorm_aura(parent)
+	return {"legs": legs, "claws": claws, "sand_aura": sand_aura}
+
+func make_sandstorm_aura(parent: Node3D) -> Node3D:
+	var aura := Node3D.new()
+	aura.name = "ScorpionSandstorm"
+	aura.position.y = 0.06
+	parent.add_child(aura)
+	var haze := material(Color(0.76, 0.53, 0.25, 0.13), 1.0, true)
+	haze.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	haze.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var swirl_materials: Array[StandardMaterial3D] = [
+		material(Color(0.91, 0.69, 0.33, 0.56), 1.0, true),
+		material(Color(0.77, 0.55, 0.27, 0.48), 1.0, true),
+		material(Color(0.98, 0.78, 0.42, 0.42), 1.0, true)
+	]
+	for swirl_material in swirl_materials:
+		swirl_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		swirl_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var funnel_mesh := CylinderMesh.new()
+	funnel_mesh.top_radius = 0.38
+	funnel_mesh.bottom_radius = 1.24
+	funnel_mesh.height = 1.62
+	var funnel := MeshInstance3D.new()
+	funnel.mesh = funnel_mesh
+	funnel.material_override = haze
+	funnel.position.y = 0.81
+	aura.add_child(funnel)
+	for i in range(3):
+		var ribbon := make_sandstorm_ribbon(swirl_materials[i], TAU * float(i) / 3.0)
+		aura.add_child(ribbon)
+	for i in range(12):
+		var streak_mesh := CylinderMesh.new()
+		streak_mesh.top_radius = 0.008
+		streak_mesh.bottom_radius = 0.035
+		streak_mesh.height = 0.22 + float(i % 4) * 0.08
+		var streak := MeshInstance3D.new()
+		streak.mesh = streak_mesh
+		streak.material_override = swirl_materials[i % swirl_materials.size()]
+		var angle := TAU * float(i) / 12.0
+		var height := 0.16 + float(i % 5) * 0.27
+		var radius := 0.68 + float(i % 3) * 0.16
+		streak.position = Vector3(cos(angle) * radius, height, sin(angle) * radius)
+		streak.rotation = Vector3(deg_to_rad(20.0), -angle, deg_to_rad(20.0))
+		aura.add_child(streak)
+	return aura
+
+func make_sandstorm_ribbon(ribbon_material: StandardMaterial3D, phase: float) -> MeshInstance3D:
+	var vertices := PackedVector3Array()
+	var indices := PackedInt32Array()
+	var sections := 36
+	for i in range(sections + 1):
+		var t := float(i) / float(sections)
+		var angle := phase + t * TAU * 1.28
+		var radius := lerpf(1.13, 0.42, t)
+		var center := Vector3(cos(angle) * radius, 0.10 + t * 1.48, sin(angle) * radius)
+		var width_axis := Vector3(cos(angle), 0.0, sin(angle))
+		var width := (0.20 + sin(t * PI) * 0.11) * (1.0 - t * 0.32)
+		vertices.append(center - width_axis * width)
+		vertices.append(center + width_axis * width)
+		if i < sections:
+			var base := i * 2
+			indices.append_array(PackedInt32Array([base, base + 2, base + 1, base + 1, base + 2, base + 3]))
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var ribbon_mesh := ArrayMesh.new()
+	ribbon_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var ribbon := MeshInstance3D.new()
+	ribbon.mesh = ribbon_mesh
+	ribbon.material_override = ribbon_material
+	return ribbon
 
 func make_desert_snake_model(parent: Node3D, rare_traits: Array[String], is_super_rare: bool) -> Dictionary:
-	var body_mat := material(Color("69733e") if not is_super_rare else Color("423b5d"), 0.55)
-	var belly_mat := material(Color("c4a061") if not is_super_rare else Color("b0794c"), 0.78)
-	var scale_mat := material(Color("a28a4c") if not is_super_rare else Color("c07d44"), 0.48)
-	var eye_mat := material(Color("fbdf69"), 0.2, true)
+	var body_mat := material(Color("d95d62") if not is_super_rare else Color("8a4c79"), 0.55)
+	var body_light := material(Color("f17b77") if not is_super_rare else Color("b66c9a"), 0.5)
+	var belly_mat := material(Color("f2bfa0") if not is_super_rare else Color("e0a4bc"), 0.78)
+	var snout_mat := material(Color("ed7775") if not is_super_rare else Color("bd6d99"), 0.58)
+	var eye_white := material(Color("fff4e8"), 0.28, true)
+	var pupil_mat := material(Color("20202c"), 0.2, true)
+	var glint_mat := material(Color("ffffff"), 0.15, true)
+	var tongue_mat := material(Color("ff6174"), 0.4, true)
 	var segments: Array[MeshInstance3D] = []
-	for i in range(8):
-		var z := 0.82 - float(i) * 0.24
-		var width := 0.34 - float(i) * 0.025
-		var segment := add_ball(parent, Vector3(0, 0.32 + sin(float(i) * 0.72) * 0.06, z), Vector3(width, width * 0.75, 0.34), body_mat if i % 2 == 0 else scale_mat)
-		add_ball(parent, Vector3(0, 0.19, z), Vector3(width * 0.82, 0.10, 0.30), belly_mat)
+	for i in range(10):
+		var angle := TAU * float(i) / 10.0
+		var coil_position := Vector3(cos(angle) * 0.58, 0.25, sin(angle) * 0.58 + 0.18)
+		var coil_size := Vector3(0.24, 0.22, 0.24)
+		var segment := add_ball(parent, coil_position, coil_size, body_mat if i % 2 == 0 else body_light)
+		segment.set_meta("rest_position", coil_position)
+		segment.set_meta("sway_phase", float(i) * 0.48)
 		segments.append(segment)
+	var neck_positions: Array[Vector3] = [
+		Vector3(0.00, 0.39, -0.38),
+		Vector3(0.04, 0.61, -0.48),
+		Vector3(0.14, 0.82, -0.56),
+		Vector3(0.18, 1.03, -0.65),
+		Vector3(0.10, 1.24, -0.76)
+	]
+	for i in range(neck_positions.size()):
+		var neck_position := neck_positions[i]
+		var neck_segment := add_ball(parent, neck_position, Vector3(0.23, 0.22, 0.23), body_light if i % 2 == 0 else body_mat)
+		neck_segment.set_meta("rest_position", neck_position)
+		neck_segment.set_meta("sway_phase", float(i) * 0.38 + 0.7)
+		segments.append(neck_segment)
+		add_ball(parent, neck_position + Vector3(0, -0.04, -0.16), Vector3(0.13, 0.09, 0.055), belly_mat)
 	var head := Node3D.new()
-	head.position = Vector3(0, 0.56, -0.82)
+	head.position = Vector3(0.02, 1.47, -0.88)
+	head.set_meta("rest_position", head.position)
 	parent.add_child(head)
-	add_ball(head, Vector3(0, 0, 0), Vector3(0.42, 0.30, 0.50), body_mat)
-	add_ball(head, Vector3(0, -0.12, -0.25), Vector3(0.38, 0.14, 0.36), belly_mat)
-	add_ball(head, Vector3(-0.18, 0.10, -0.28), Vector3(0.07, 0.08, 0.06), eye_mat)
-	add_ball(head, Vector3(0.18, 0.10, -0.28), Vector3(0.07, 0.08, 0.06), eye_mat)
+	add_ball(head, Vector3(0, 0, 0), Vector3(0.46, 0.40, 0.43), body_mat)
+	add_ball(head, Vector3(0, -0.13, -0.27), Vector3(0.35, 0.23, 0.29), snout_mat)
+	for side in [-1.0, 1.0]:
+		add_ball(head, Vector3(side * 0.19, 0.14, -0.27), Vector3(0.18, 0.20, 0.15), body_light)
+		add_ball(head, Vector3(side * 0.19, 0.15, -0.37), Vector3(0.15, 0.165, 0.12), eye_white)
+		add_ball(head, Vector3(side * 0.16, 0.15, -0.47), Vector3(0.08, 0.095, 0.055), pupil_mat)
+		add_ball(head, Vector3(side * 0.13, 0.19, -0.51), Vector3(0.032, 0.035, 0.02), glint_mat)
+		add_ball(head, Vector3(side * 0.09, -0.11, -0.52), Vector3(0.027, 0.022, 0.02), pupil_mat)
+	var tongue := Node3D.new()
+	tongue.position = Vector3(0, -0.16, -0.48)
+	head.add_child(tongue)
+	var tongue_stem := add_capsule(tongue, Vector3(0, 0, -0.15), 0.028, 0.36, tongue_mat)
+	tongue_stem.rotation.x = -PI * 0.5
+	var tongue_left := add_capsule(tongue, Vector3(-0.05, 0, -0.32), 0.018, 0.15, tongue_mat)
+	tongue_left.rotation = Vector3(-PI * 0.5, 0, -0.55)
+	var tongue_right := add_capsule(tongue, Vector3(0.05, 0, -0.32), 0.018, 0.15, tongue_mat)
+	tongue_right.rotation = Vector3(-PI * 0.5, 0, 0.55)
 	return {"segments": segments, "head": head}
 
 func spawn_dog(is_debug_spawn: bool = false) -> void:
@@ -3188,10 +3289,15 @@ func update_desert_mob(enemy: CharacterBody3D, delta: float) -> void:
 		for i in range(segments.size()):
 			var segment = segments[i]
 			if is_instance_valid(segment):
-				segment.position.y = 0.32 + sin(clock * 5.2 - float(i) * 0.66) * 0.11
-				segment.position.x = sin(clock * 3.0 - float(i) * 0.55) * 0.10
+				var rest_position: Vector3 = segment.get_meta("rest_position", segment.position)
+				var sway_phase := float(segment.get_meta("sway_phase", float(i) * 0.4))
+				segment.position = rest_position + Vector3(sin(clock * 1.8 + sway_phase) * 0.025, sin(clock * 2.2 + sway_phase) * 0.018, 0.0)
 		if is_instance_valid(head):
-			head.position.y = 0.56 + (0.12 if attacking else absf(sin(clock * 5.0)) * 0.05)
+			var head_rest: Vector3 = head.get_meta("rest_position", head.position)
+			if attacking:
+				head.position.y = head_rest.y + 0.05
+			else:
+				head.position = head_rest + Vector3(sin(clock * 1.6) * 0.035, sin(clock * 2.0) * 0.025, 0.0)
 		if attacking:
 			enemy.velocity = Vector3.ZERO
 		elif distance > 10.5:
@@ -3230,18 +3336,19 @@ func update_desert_mob(enemy: CharacterBody3D, delta: float) -> void:
 			for claw in claws:
 				if is_instance_valid(claw):
 					claw.rotation.z = move_toward(claw.rotation.z, 0.0, delta * 1.5)
-			var grains: Array = enemy.get_meta("sand_grains", [])
-			if grains.size() > 0:
-				for grain in grains:
-					if is_instance_valid(grain):
-						var angle := float(grain.get_meta("orbit_angle", 0.0)) + clock * 0.65
-						var orbit_height := float(grain.get_meta("orbit_height", 0.5))
-						grain.position = Vector3(cos(angle) * 1.18, orbit_height + sin(clock * 2.0 + angle) * 0.07, sin(angle) * 1.18)
-				var aura_clock := float(enemy.get_meta("sand_aura_clock", 0.0)) - delta
-				if distance <= 2.05 and aura_clock <= 0.0:
-					damage_player(int(enemy.get_meta("contact_damage", 1)))
-					aura_clock = 0.85
-				enemy.set_meta("sand_aura_clock", maxf(aura_clock, 0.0))
+		var sand_aura = enemy.get_meta("sand_aura_visual", null)
+		if is_instance_valid(sand_aura):
+			sand_aura.rotation.y = fmod(clock * 1.6, TAU)
+			sand_aura.position.y = 0.06 + sin(clock * 3.2) * 0.035
+			for i in range(sand_aura.get_child_count()):
+				var storm_part := sand_aura.get_child(i) as Node3D
+				if is_instance_valid(storm_part):
+					storm_part.rotation.y = sin(clock * 2.4 + float(i) * 1.7) * 0.13
+			var aura_clock := float(enemy.get_meta("sand_aura_clock", 0.0)) - delta
+			if distance <= 2.2 and aura_clock <= 0.0:
+				damage_player(int(enemy.get_meta("contact_damage", 1)))
+				aura_clock = 0.85
+			enemy.set_meta("sand_aura_clock", maxf(aura_clock, 0.0))
 	enemy.move_and_slide()
 
 func animate_desert_scorpion_claw(enemy: CharacterBody3D) -> void:
@@ -3278,21 +3385,21 @@ func animate_desert_snake_spit(enemy: CharacterBody3D) -> void:
 	if not is_instance_valid(head):
 		enemy.set_meta("spitting", false)
 		return
-	var base_y := float(head.position.y)
+	var head_rest: Vector3 = head.get_meta("rest_position", head.position)
 	var rare_traits: Array = enemy.get_meta("rare_traits", [])
 	var lunge := create_tween()
 	lunge.set_trans(Tween.TRANS_SINE)
 	lunge.set_ease(Tween.EASE_OUT)
-	lunge.tween_property(head, "position:z", -1.02, 0.12)
+	lunge.tween_property(head, "position:z", head_rest.z - 0.28, 0.15)
 	lunge.tween_callback(launch_desert_snake_spit.bind(enemy))
 	if rare_traits.has("double_spit"):
 		lunge.tween_interval(0.34)
 		lunge.tween_callback(launch_desert_snake_spit.bind(enemy))
-	lunge.tween_property(head, "position:z", -0.82, 0.16)
+	lunge.tween_property(head, "position:z", head_rest.z, 0.16)
 	lunge.tween_callback(func():
 		if is_instance_valid(enemy):
 			enemy.set_meta("spitting", false)
-			if is_instance_valid(head): head.position.y = base_y
+			if is_instance_valid(head): head.position.y = head_rest.y
 	)
 
 func launch_desert_snake_spit(enemy: CharacterBody3D) -> void:
@@ -3300,7 +3407,7 @@ func launch_desert_snake_spit(enemy: CharacterBody3D) -> void:
 		return
 	var head = enemy.get_meta("snake_head", null)
 	var origin: Vector3 = enemy.global_position + Vector3(0, 0.85, 0)
-	if is_instance_valid(head): origin = head.global_position + enemy.global_transform.basis * Vector3(0, 0.1, -0.35)
+	if is_instance_valid(head): origin = head.global_position + enemy.global_transform.basis * Vector3(0, -0.20, -0.56)
 	var direction: Vector3 = player.global_position + Vector3(0, 0.75, 0) - origin
 	direction.y *= 0.18
 	if direction.length_squared() < 0.001: return
