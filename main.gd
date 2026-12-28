@@ -4,7 +4,7 @@ const WALK_SPEED := 4.0
 const TURN_SPEED := 10.0
 const SWIPE_GAP := 0.16
 const SWIPE_COOLDOWN := 0.32
-const AUTO_ATTACK_RANGE := 1.75
+const AUTO_ATTACK_RANGE := 1.55
 
 var player: CharacterBody3D
 var camera: Camera3D
@@ -44,6 +44,13 @@ var selected_map := "forest"
 var profile := {"forest_kills": 0, "bat_achievement_ready": false, "bat_unlocked": false}
 var player_health := 10
 var player_max_health := 10
+var character_level := 1
+var experience := 0
+var experience_to_next_level := 3
+var level_choice_open := false
+var xp_label: Label
+var xp_bar: ProgressBar
+var level_up_overlay: Control
 var current_round := 0
 var round_spawned := 0
 var round_kills := 0
@@ -70,6 +77,13 @@ var bat_projectiles: Array[Dictionary] = []
 var camera_yaw := 0.0
 var camera_pitch := deg_to_rad(32.0)
 var orbiting_camera := false
+var camera_distance := 12.8
+var blood_texture: Texture2D
+var blood_sprays: Array[Dictionary] = []
+var red_flash_timer := 0.0
+var red_flash_material: StandardMaterial3D
+var achievement_popup: PanelContainer
+var achievement_popup_timer := 0.0
 
 func _ready() -> void:
 	round_rng.randomize()
@@ -79,6 +93,24 @@ func _ready() -> void:
 	make_player()
 	make_interface()
 	show_screen("menu")
+
+func _process(delta: float) -> void:
+	if achievement_popup_timer <= 0.0 or not is_instance_valid(achievement_popup): return
+	achievement_popup_timer -= delta
+	if achievement_popup_timer <= 0.0:
+		var fade := create_tween()
+		fade.tween_property(achievement_popup, "modulate:a", 0.0, 0.28)
+		fade.tween_callback(func(): achievement_popup.visible = false)
+
+func show_achievement_popup(title: String, description: String) -> void:
+	if not is_instance_valid(achievement_popup): return
+	achievement_popup.find_child("PopupTitle", true, false).text = title
+	achievement_popup.find_child("PopupDescription", true, false).text = description
+	achievement_popup.visible = true
+	achievement_popup.modulate.a = 0.0
+	achievement_popup_timer = 5.0
+	var appear := create_tween()
+	appear.tween_property(achievement_popup, "modulate:a", 1.0, 0.25)
 
 func make_controls() -> void:
 	for action in ["move_left", "move_right", "move_forward", "move_back"]:
@@ -97,6 +129,7 @@ func make_controls() -> void:
 			InputMap.action_add_event(action, key)
 
 func make_world() -> void:
+	make_blood_effect_assets()
 	var world := WorldEnvironment.new()
 	environment = Environment.new()
 	environment.background_mode = Environment.BG_SKY
@@ -409,17 +442,21 @@ func make_arm(parent: Node3D, offset: Vector3, arm_mat: Material, hand_mat: Mate
 	var pivot := Node3D.new()
 	pivot.position = offset
 	pivot.name = "LeftArmSlot" if left else "RightArmSlot"
-	pivot.rotation.z = -0.18 if left else 0.18
+	# Keep shoulders flared and elbows bent outward so the silhouette reads as arms.
+	pivot.rotation = Vector3(0.0, 0.0, -0.44 if left else 0.44)
 	parent.add_child(pivot)
 	# Broad upper arm, bent forearm and palm: reads as an arm at rest, not a hanging leg.
-	add_capsule(pivot, Vector3(0, -0.23, -0.015), 0.18, 0.44, arm_mat)
-	add_ball(pivot, Vector3(0, -0.43, -0.055), Vector3(0.20, 0.18, 0.20), arm_mat)
-	add_capsule(pivot, Vector3(0, -0.58, -0.07), 0.16, 0.38, arm_mat)
-	add_ball(pivot, Vector3(0, -0.78, -0.12), Vector3(0.25, 0.17, 0.24), hand_mat)
-	add_box(pivot, Vector3(0, -0.48, -0.18), Vector3(0.30, 0.10, 0.08), material(Color("4c5145"), 0.8))
+	add_capsule(pivot, Vector3(0, -0.20, -0.015), 0.19, 0.40, arm_mat)
+	add_ball(pivot, Vector3(0, -0.39, -0.07), Vector3(0.22, 0.19, 0.22), arm_mat)
+	add_capsule(pivot, Vector3(0, -0.52, -0.13), 0.16, 0.32, arm_mat)
+	# Palm faces outward/forward; the separate wrist cuff makes it read as a hand.
+	add_box(pivot, Vector3(0, -0.72, -0.22), Vector3(0.34, 0.27, 0.20), hand_mat)
+	add_box(pivot, Vector3(0, -0.57, -0.16), Vector3(0.29, 0.11, 0.20), material(Color("4c5145"), 0.8))
 	return pivot
 
 func make_bat_visual() -> void:
+	# Final silhouette selected from three blockouts: (1) round familiar, (2) upright
+	# imp, (3) lean flying hunter. Variant 3 reads most clearly at arena camera distance.
 	bat_visual = Node3D.new()
 	bat_visual.name = "BatModel"
 	player.add_child(bat_visual)
@@ -427,37 +464,39 @@ func make_bat_visual() -> void:
 	var fur_light := material(Color("4a4052"), 0.92)
 	var eye_mat := material(Color("e05758"), 0.32, true)
 	var ear_mat := material(Color("352936"), 0.9)
-	add_capsule(bat_visual, Vector3(0, 0.82, 0), 0.22, 0.78, fur)
-	add_ball(bat_visual, Vector3(0, 1.34, -0.02), Vector3(0.34, 0.30, 0.30), fur)
+	# Narrow chest and separate head avoid the single oval/"bean on a stick" silhouette.
+	add_ball(bat_visual, Vector3(0, 0.91, 0.015), Vector3(0.22, 0.43, 0.20), fur)
+	add_ball(bat_visual, Vector3(0, 1.30, -0.055), Vector3(0.27, 0.24, 0.23), fur_light)
+	add_ball(bat_visual, Vector3(0, 1.22, -0.26), Vector3(0.13, 0.10, 0.13), ear_mat)
+	add_ball(bat_visual, Vector3(0, 0.52, 0.02), Vector3(0.14, 0.19, 0.15), fur)
 	for side in [-1, 1]:
-		var ear := CylinderMesh.new()
-		ear.top_radius = 0.015
-		ear.bottom_radius = 0.12
-		ear.height = 0.44
 		var ear_mesh := MeshInstance3D.new()
+		var ear := PrismMesh.new()
+		ear.size = Vector3(0.20, 0.48, 0.10)
 		ear_mesh.mesh = ear
 		ear_mesh.material_override = ear_mat
-		ear_mesh.position = Vector3(side * 0.20, 1.60, -0.01)
-		ear_mesh.rotation.z = side * -0.28
+		ear_mesh.position = Vector3(side * 0.17, 1.61, -0.015)
+		ear_mesh.rotation.z = side * -0.18
 		bat_visual.add_child(ear_mesh)
-		add_ball(bat_visual, Vector3(side * 0.13, 1.38, -0.275), Vector3(0.07, 0.065, 0.045), eye_mat)
+		add_ball(bat_visual, Vector3(side * 0.15, 1.33, -0.255), Vector3(0.075, 0.07, 0.045), eye_mat)
+		add_capsule(bat_visual, Vector3(side * 0.11, 0.38, 0.015), 0.055, 0.22, fur_light)
 	bat_left_wing = make_bat_wing(bat_visual, true, fur_light)
-	bat_left_wing.position = Vector3(-0.15, 1.13, 0.04)
+	bat_left_wing.position = Vector3(-0.15, 1.17, 0.02)
 	bat_right_wing = make_bat_wing(bat_visual, false, fur_light)
-	bat_right_wing.position = Vector3(0.15, 1.13, 0.04)
+	bat_right_wing.position = Vector3(0.15, 1.17, 0.02)
 
 func make_bat_wing(parent: Node3D, left_side: bool, wing_material: Material) -> Node3D:
 	var pivot := Node3D.new()
 	var direction := -1.0 if left_side else 1.0
 	var vertices := PackedVector3Array([
 		Vector3.ZERO,
-		Vector3(direction * 1.08, 0.16, 0),
-		Vector3(direction * 0.84, -0.12, 0),
-		Vector3(direction * 0.64, 0.09, 0),
-		Vector3(direction * 0.48, -0.20, 0),
-		Vector3(direction * 0.32, 0.06, 0),
-		Vector3(direction * 0.18, -0.16, 0),
-		Vector3(0, -0.09, 0)
+		Vector3(direction * 1.42, 0.48, 0),
+		Vector3(direction * 1.10, -0.28, 0),
+		Vector3(direction * 0.84, 0.18, 0),
+		Vector3(direction * 0.61, -0.34, 0),
+		Vector3(direction * 0.41, 0.12, 0),
+		Vector3(direction * 0.22, -0.24, 0),
+		Vector3(0, -0.12, 0)
 	])
 	var indices := PackedInt32Array([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7])
 	var arrays := []
@@ -511,36 +550,32 @@ func make_claw_area(parent: Node3D, node_name: String, claw_mat: Material, tip_m
 	claw.collision_mask = 3
 	var shape_node := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(0.68, 0.34, 0.65)
+	# Generous palm-and-claw volume: enough to register a visible swipe, still
+	# physically attached to the hand rather than a distance-based attack.
+	shape.size = Vector3(0.72, 0.38, 0.78)
 	shape_node.shape = shape
-	shape_node.position = Vector3(0, -0.88, -0.25)
+	shape_node.position = Vector3(0, -0.72, -0.55)
 	claw.add_child(shape_node)
 	parent.add_child(claw)
-	add_box(claw, Vector3(0, -0.86, -0.13), Vector3(0.40, 0.16, 0.26), claw_mat)
-	# Separate knuckles and hooked bone talons form one replaceable hand assembly.
+	add_box(claw, Vector3(0, -0.72, -0.22), Vector3(0.34, 0.27, 0.20), claw_mat)
+	# Four distinct digits fan forward from the palm. Each ends in a curved ivory talon.
 	for i in range(4):
-		var x := (i - 1.5) * 0.115
-		add_ball(claw, Vector3(x, -0.86, -0.25), Vector3(0.09, 0.085, 0.11), claw_mat)
-		var talon := CylinderMesh.new()
-		talon.top_radius = 0.012
-		talon.bottom_radius = 0.047
-		talon.height = 0.25
-		var segment := MeshInstance3D.new()
-		segment.mesh = talon
-		segment.material_override = tip_mat
-		segment.position = Vector3(x, -0.84, -0.39)
-		segment.rotation.x = -1.12
-		claw.add_child(segment)
-		var hook := CylinderMesh.new()
-		hook.top_radius = 0.0
-		hook.bottom_radius = 0.034
-		hook.height = 0.18
-		var point := MeshInstance3D.new()
-		point.mesh = hook
-		point.material_override = tip_mat
-		point.position = Vector3(x, -0.93, -0.51)
-		point.rotation.x = -1.70
-		claw.add_child(point)
+		var spread := float(i) - 1.5
+		var x := spread * 0.105
+		var length := 0.27 - absf(spread) * 0.025
+		add_ball(claw, Vector3(x, -0.72, -0.34), Vector3(0.095, 0.10, 0.10), claw_mat)
+		add_capsule(claw, Vector3(x + spread * 0.018, -0.72, -0.47), 0.052, length, claw_mat)
+		var talon := MeshInstance3D.new()
+		var claw_mesh := CylinderMesh.new()
+		claw_mesh.top_radius = 0.008
+		claw_mesh.bottom_radius = 0.050
+		claw_mesh.height = 0.25
+		talon.mesh = claw_mesh
+		talon.material_override = tip_mat
+		talon.position = Vector3(x + spread * 0.035, -0.72, -0.70)
+		talon.rotation.x = -deg_to_rad(90)
+		talon.rotation.y = -spread * 0.12
+		claw.add_child(talon)
 	claw.area_entered.connect(_on_claw_area_entered.bind(claw))
 	claw.body_entered.connect(_on_claw_body_entered.bind(claw))
 	return claw
@@ -707,6 +742,20 @@ func make_interface() -> void:
 	health_bar.add_theme_stylebox_override("background", health_bg)
 	health_bar.add_theme_stylebox_override("fill", health_fill)
 	hud_box.add_child(health_bar)
+	xp_label = Label.new()
+	xp_label.add_theme_font_size_override("font_size", 12)
+	xp_label.add_theme_color_override("font_color", Color("b9c9ee"))
+	hud_box.add_child(xp_label)
+	xp_bar = ProgressBar.new()
+	xp_bar.show_percentage = false
+	xp_bar.custom_minimum_size.y = 9
+	var xp_bg := StyleBoxFlat.new()
+	xp_bg.bg_color = Color("4d525d")
+	var xp_fill := StyleBoxFlat.new()
+	xp_fill.bg_color = Color("4c8ee8")
+	xp_bar.add_theme_stylebox_override("background", xp_bg)
+	xp_bar.add_theme_stylebox_override("fill", xp_fill)
+	hud_box.add_child(xp_bar)
 	round_label = Label.new()
 	round_label.add_theme_color_override("font_color", Color("f0eadb"))
 	hud_box.add_child(round_label)
@@ -725,6 +774,112 @@ func make_interface() -> void:
 	boss_health_bar.max_value = 20
 	boss_health_bar.show_percentage = false
 	boss_box.add_child(boss_health_bar)
+	achievement_popup = PanelContainer.new()
+	achievement_popup.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	achievement_popup.position = Vector2(-438, -132)
+	achievement_popup.custom_minimum_size = Vector2(410, 104)
+	achievement_popup.visible = false
+	achievement_popup.modulate.a = 0.0
+	var popup_style := StyleBoxFlat.new()
+	popup_style.bg_color = Color("171b19", 0.96)
+	popup_style.border_color = Color("c4a24f")
+	popup_style.set_border_width_all(2)
+	popup_style.set_corner_radius_all(5)
+	popup_style.content_margin_left = 10
+	popup_style.content_margin_right = 10
+	popup_style.content_margin_top = 8
+	popup_style.content_margin_bottom = 8
+	achievement_popup.add_theme_stylebox_override("panel", popup_style)
+	var popup_row := HBoxContainer.new()
+	popup_row.add_theme_constant_override("separation", 10)
+	achievement_popup.add_child(popup_row)
+	var trophy_image := TextureRect.new()
+	trophy_image.texture = load("res://assets/achievement_trophy.svg")
+	trophy_image.custom_minimum_size = Vector2(54, 64)
+	trophy_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	trophy_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	popup_row.add_child(trophy_image)
+	var popup_texts := VBoxContainer.new()
+	popup_texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	popup_texts.alignment = BoxContainer.ALIGNMENT_CENTER
+	popup_row.add_child(popup_texts)
+	var popup_title := Label.new()
+	popup_title.name = "PopupTitle"
+	popup_title.add_theme_font_size_override("font_size", 15)
+	popup_title.add_theme_color_override("font_color", Color("e8d18c"))
+	popup_texts.add_child(popup_title)
+	var popup_description := Label.new()
+	popup_description.name = "PopupDescription"
+	popup_description.add_theme_font_size_override("font_size", 12)
+	popup_description.add_theme_color_override("font_color", Color("e0e3d9"))
+	popup_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	popup_texts.add_child(popup_description)
+	var reward_image := TextureRect.new()
+	reward_image.texture = load("res://assets/achievement_bat.svg")
+	reward_image.custom_minimum_size = Vector2(66, 64)
+	reward_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	reward_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	popup_row.add_child(reward_image)
+	root.add_child(achievement_popup)
+	make_level_up_overlay(root)
+
+func make_level_up_overlay(root: Control) -> void:
+	level_up_overlay = Control.new()
+	level_up_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	level_up_overlay.visible = false
+	var shade := ColorRect.new()
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color(0.02, 0.025, 0.035, 0.78)
+	level_up_overlay.add_child(shade)
+	var card := PanelContainer.new()
+	card.set_anchors_preset(Control.PRESET_CENTER)
+	card.position = Vector2(-390, -175)
+	card.size = Vector2(780, 350)
+	card.custom_minimum_size = Vector2(780, 350)
+	var card_style := StyleBoxFlat.new()
+	card_style.bg_color = Color("1d2428")
+	card_style.border_color = Color("7892b5")
+	card_style.set_border_width_all(2)
+	card_style.set_corner_radius_all(5)
+	card_style.content_margin_left = 24
+	card_style.content_margin_right = 24
+	card.add_theme_stylebox_override("panel", card_style)
+	level_up_overlay.add_child(card)
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 14)
+	card.add_child(layout)
+	var title := Label.new()
+	title.text = "НОВЫЙ УРОВЕНЬ · ВЫБЕРИ НАПРАВЛЕНИЕ"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", Color("e4e6d9"))
+	layout.add_child(title)
+	var subtitle := Label.new()
+	subtitle.text = "Улучшения появятся позже. Сейчас это выбор-заглушка."
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_color_override("font_color", Color("b7c0c2"))
+	layout.add_child(subtitle)
+	var choices := HBoxContainer.new()
+	choices.add_theme_constant_override("separation", 12)
+	layout.add_child(choices)
+	for option in [["⚔", "АТАКА", "Урон и скорость удара"], ["➤", "ЛОВКОСТЬ", "Движение и уклонение"], ["✚", "ЖИВУЧЕСТЬ", "Здоровье и стойкость"]]:
+		var tile := Button.new()
+		tile.text = "%s\n%s\n\n%s\n\nСКОРО" % [option[0], option[1], option[2]]
+		tile.custom_minimum_size = Vector2(225, 190)
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_font_size_override("font_size", 16)
+		tile.add_theme_color_override("font_color", Color("e4e6d9"))
+		tile.pressed.connect(close_level_up_choice)
+		choices.add_child(tile)
+	root.add_child(level_up_overlay)
+
+func open_level_up_choice() -> void:
+	level_choice_open = true
+	level_up_overlay.visible = true
+
+func close_level_up_choice() -> void:
+	level_choice_open = false
+	level_up_overlay.visible = false
 
 func show_screen(which: String) -> void:
 	screen = which
@@ -837,6 +992,8 @@ func show_screen(which: String) -> void:
 			add_label("Королевский вепрь повержен.", 17, Color("d5c293"))
 			hint.text = ""
 		"defeat":
+			screen_art.texture = load("res://assets/defeat_art.svg")
+			screen_art.visible = true
 			configure_panel(Vector2(32, 54), main_panel_size)
 			add_title("ГЕРОЙ ПАЛ", 30)
 			add_label("Попробуй пройти арену ещё раз.", 16, Color("c4c9bd"))
@@ -935,8 +1092,9 @@ func register_enemy_defeated(map_id: String) -> void:
 	if map_id != "forest" or bool(profile["bat_unlocked"]):
 		return
 	profile["forest_kills"] = int(profile["forest_kills"]) + 1
-	if int(profile["forest_kills"]) >= 30:
+	if int(profile["forest_kills"]) >= 30 and not bool(profile["bat_achievement_ready"]):
 		profile["bat_achievement_ready"] = true
+		show_achievement_popup("ДОСТИЖЕНИЕ ВЫПОЛНЕНО", "Победи 30 селян в Готическом лесу. Летучая мышь ждёт в достижениях!")
 	save_profile()
 
 func claim_bat_achievement() -> void:
@@ -944,6 +1102,7 @@ func claim_bat_achievement() -> void:
 		return
 	profile["bat_unlocked"] = true
 	save_profile()
+	show_achievement_popup("НОВЫЙ ГЕРОЙ ОТКРЫТ", "Летучая мышь теперь доступна в выборе персонажа.")
 	show_screen("achievements")
 
 func enter_arena() -> void:
@@ -955,6 +1114,11 @@ func enter_arena() -> void:
 	boss = null
 	player_max_health = 8 if selected_character == "bat" else 10
 	player_health = player_max_health
+	character_level = 1
+	experience = 0
+	experience_to_next_level = 3
+	level_choice_open = false
+	level_up_overlay.visible = false
 	current_round = 1
 	round_spawned = 0
 	round_kills = 0
@@ -1010,8 +1174,15 @@ func button_style(color: Color) -> StyleBoxFlat:
 	return style
 
 func _physics_process(delta: float) -> void:
+	update_blood_sprays(delta)
 	if screen != "game":
 		return
+	if level_choice_open:
+		update_hud()
+		return
+	if red_flash_timer > 0.0:
+		red_flash_timer = maxf(0.0, red_flash_timer - delta)
+		set_player_red_flash(red_flash_timer > 0.0)
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var move := Basis(Vector3.UP, camera_yaw) * Vector3(input.x, 0, input.y)
 	player.velocity = move * WALK_SPEED
@@ -1032,12 +1203,13 @@ func _physics_process(delta: float) -> void:
 
 func find_enemy_nearby() -> Node3D:
 	var nearest: Node3D
-	var nearest_distance := AUTO_ATTACK_RANGE
+	var attack_range := 11.5 if selected_character == "bat" else AUTO_ATTACK_RANGE
+	var nearest_distance := attack_range + 0.001
 	for candidate in get_tree().get_nodes_in_group("enemies"):
 		if not (candidate is Node3D) or not is_instance_valid(candidate):
 			continue
 		var distance := player.global_position.distance_to(candidate.global_position)
-		if distance <= nearest_distance:
+		if distance < nearest_distance:
 			nearest_distance = distance
 			nearest = candidate
 	return nearest
@@ -1048,7 +1220,7 @@ func update_camera() -> void:
 		camera.global_position = focus + Vector3(0, 2.45, -6.7)
 		camera.look_at(focus, Vector3.UP)
 	else:
-		var distance := 12.8
+		var distance := camera_distance
 		var ring := cos(camera_pitch) * distance
 		var offset := Vector3(sin(camera_yaw) * ring, sin(camera_pitch) * distance, cos(camera_yaw) * ring)
 		camera.global_position = player.global_position + offset
@@ -1057,6 +1229,15 @@ func update_camera() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if screen != "game":
 		return
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			camera_distance = maxf(5.5, camera_distance - 1.0)
+			update_camera()
+			return
+		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			camera_distance = minf(24.0, camera_distance + 1.0)
+			update_camera()
+			return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		orbiting_camera = event.pressed
 		return
@@ -1098,18 +1279,19 @@ func perform_swipe(which: int) -> void:
 	var arm: Node3D = left_arm if which == 0 else right_arm
 	var claw: Area3D = left_claw if which == 0 else right_claw
 	var start := arm.rotation
-	# Each shoulder lifts into a forward arc, then sweeps across the chest.
-	var outward := 1.0 if which == 0 else -1.0
+	# Elbow stays raised; wind the whole hand outward, then slash across the target
+	# lane in front of the chest instead of lifting from below.
+	var side := -1.0 if which == 0 else 1.0
 	var tween := create_tween()
 	tween.set_trans(Tween.TRANS_CUBIC)
 	tween.set_ease(Tween.EASE_IN_OUT)
-	tween.tween_property(arm, "rotation", start + Vector3(-0.25, outward * 0.72, -outward * 0.52), 0.22)
+	tween.tween_property(arm, "rotation", Vector3(0.92, side * 0.95, side * 0.18), 0.18)
 	tween.tween_callback(func(): activate_claw(claw, serial))
-	tween.tween_property(arm, "rotation", start + Vector3(1.34, outward * 0.34, -outward * 0.50), 0.40)
+	tween.tween_property(arm, "rotation", Vector3(1.02, -side * 0.72, -side * 0.10), 0.34)
+	tween.tween_property(arm, "rotation", Vector3(0.88, -side * 0.92, -side * 0.14), 0.14)
 	tween.tween_callback(func(): deactivate_claw(claw))
-	tween.tween_property(arm, "rotation", start + Vector3(1.08, outward * 0.22, -outward * 0.28), 0.16)
 	tween.set_ease(Tween.EASE_OUT)
-	tween.tween_property(arm, "rotation", start, 0.22)
+	tween.tween_property(arm, "rotation", start, 0.20)
 	await tween.finished
 
 func perform_bat_flap() -> void:
@@ -1220,8 +1402,11 @@ func update_hud() -> void:
 	health_label.text = "Здоровье: %d / %d" % [player_health, player_max_health]
 	health_bar.max_value = player_max_health
 	health_bar.value = player_health
+	xp_label.text = "УРОВЕНЬ %d · ОПЫТ %d / %d" % [character_level, experience, experience_to_next_level]
+	xp_bar.max_value = experience_to_next_level
+	xp_bar.value = experience
 	if current_round <= 3:
-		var quota: int = [0, 10, 2, 30][current_round]
+		var quota: int = [0, 20, 2, 30][current_round]
 		var clock_text := ""
 		if current_round == 1:
 			if round_elapsed < 60.0:
@@ -1240,7 +1425,7 @@ func update_hud() -> void:
 
 func update_waves(delta: float) -> void:
 	if current_round < 1 or current_round > 3 or is_instance_valid(boss): return
-	var quotas := [0, 10, 2, 30]
+	var quotas := [0, 20, 2, 30]
 	var durations := [0.0, 60.0, 0.0, 0.0]
 	var quota: int = quotas[current_round]
 	if current_round == 1: round_elapsed += delta
@@ -1249,7 +1434,7 @@ func update_waves(delta: float) -> void:
 		spawn_peasant()
 		round_spawned += 1
 		if current_round == 1:
-			round_spawn_clock = round_rng.randf_range(4.5, 6.0)
+			round_spawn_clock = round_rng.randf_range(2.4, 3.1)
 		elif current_round == 2:
 			round_spawn_clock = round_rng.randf_range(3.0, 5.0)
 		else:
@@ -1327,6 +1512,14 @@ func update_peasants(delta: float) -> void:
 	if screen != "game": return
 	for enemy in get_tree().get_nodes_in_group("peasants"):
 		if not is_instance_valid(enemy): continue
+		var knockback_time := float(enemy.get_meta("knockback_time", 0.0))
+		if knockback_time > 0.0:
+			var impulse: Vector3 = enemy.get_meta("knockback_velocity", Vector3.ZERO)
+			enemy.velocity = impulse
+			enemy.move_and_slide()
+			enemy.set_meta("knockback_velocity", impulse.move_toward(Vector3.ZERO, 12.0 * delta))
+			enemy.set_meta("knockback_time", maxf(0.0, knockback_time - delta))
+			continue
 		var toward: Vector3 = player.global_position - enemy.global_position
 		toward.y = 0
 		var distance: float = toward.length()
@@ -1334,12 +1527,12 @@ func update_peasants(delta: float) -> void:
 			enemy.rotation.y = atan2(-toward.x, -toward.z)
 		if distance > 1.4:
 			var overtime_speedup := 1.0 + maxf(0.0, round_elapsed - 60.0) * 0.10 if current_round == 1 else 1.0
-			enemy.velocity = toward.normalized() * 2.25 * overtime_speedup
+			enemy.velocity = toward.normalized() * 3.0 * overtime_speedup
 		else:
 			enemy.velocity = Vector3.ZERO
 			var attack_clock := float(enemy.get_meta("attack_clock")) - delta
 			if attack_clock <= 0.0:
-				player_health -= 1
+				damage_player(1)
 				attack_clock = 1.25
 				enemy.set_meta("attack_clock", attack_clock)
 			else: enemy.set_meta("attack_clock", attack_clock)
@@ -1348,6 +1541,13 @@ func update_peasants(delta: float) -> void:
 
 func damage_enemy(target: Node, amount: int) -> void:
 	if not is_instance_valid(target): return
+	if target.is_in_group("peasants"):
+		var away: Vector3 = target.global_position - player.global_position
+		away.y = 0.12
+		if away.length_squared() > 0.001:
+			away = away.normalized()
+			target.set_meta("knockback_velocity", away * 5.2)
+			target.set_meta("knockback_time", 0.28)
 	if target.is_in_group("boss"):
 		boss_health = maxi(0, boss_health - amount)
 		if boss_health <= 0: finish_run(true)
@@ -1356,10 +1556,45 @@ func damage_enemy(target: Node, amount: int) -> void:
 	target.set_meta("health", hp)
 	if hp <= 0:
 		round_kills += 1
+		spawn_experience_orb(target.global_position)
 		register_enemy_defeated(selected_map)
 		target.remove_from_group("peasants")
 		target.remove_from_group("enemies")
 		target.queue_free()
+
+func spawn_experience_orb(at: Vector3) -> void:
+	var orb := Area3D.new()
+	orb.name = "ExperienceOrb"
+	orb.collision_layer = 0
+	orb.collision_mask = 1
+	var orb_shape_node := CollisionShape3D.new()
+	var orb_shape := SphereShape3D.new()
+	orb_shape.radius = 0.48
+	orb_shape_node.shape = orb_shape
+	orb.add_child(orb_shape_node)
+	var orb_mesh := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.22
+	sphere.height = 0.44
+	orb_mesh.mesh = sphere
+	orb_mesh.material_override = material(Color("69b8ff"), 0.3, true)
+	orb.add_child(orb_mesh)
+	orb.position = at + Vector3(0, 0.42, 0)
+	add_child(orb)
+	orb.body_entered.connect(_on_experience_orb_body_entered.bind(orb))
+
+func _on_experience_orb_body_entered(body: Node3D, orb: Area3D) -> void:
+	if body != player or not is_instance_valid(orb): return
+	orb.queue_free()
+	award_experience(1)
+
+func award_experience(amount: int) -> void:
+	experience += amount
+	if experience >= experience_to_next_level:
+		experience -= experience_to_next_level
+		character_level += 1
+		experience_to_next_level = 3 + (character_level - 1) * 2
+		open_level_up_choice()
 
 func spawn_boss() -> void:
 	var pig := CharacterBody3D.new()
@@ -1423,7 +1658,7 @@ func update_boss(delta: float) -> void:
 	if boss_state == "approach":
 		boss.velocity = toward.normalized() * 2.0 if distance > 2.3 else Vector3.ZERO
 		if distance <= 2.3 and boss_contact_cooldown <= 0.0:
-			player_health -= 2
+			damage_player(2)
 			boss_contact_cooldown = 1.2
 		if boss_state_timer <= 0.0:
 			boss_ability_index += 1
@@ -1446,7 +1681,7 @@ func update_boss(delta: float) -> void:
 	elif boss_state == "charge":
 		boss.velocity = boss_charge_direction * 9.0
 		if not boss_charge_hit and boss.global_position.distance_to(player.global_position) < 2.0:
-			player_health -= 3
+			damage_player(3)
 			boss_charge_hit = true
 		if boss_state_timer <= 0.0:
 			boss_state = "approach"
@@ -1461,7 +1696,7 @@ func update_boss(delta: float) -> void:
 		var t := clampf(boss_jump_elapsed / 0.55, 0.0, 1.0)
 		boss.global_position = boss_jump_start.lerp(boss_jump_target, t) + Vector3.UP * sin(t * PI) * 3.2
 		if t >= 1.0:
-			if boss.global_position.distance_to(player.global_position) < 3.0: player_health -= 3
+			if boss.global_position.distance_to(player.global_position) < 3.0: damage_player(3)
 			boss_state = "approach"
 			boss_state_timer = 1.6
 			boss.global_position.y = 0.0
@@ -1477,3 +1712,61 @@ func finish_run(won: bool) -> void:
 		show_screen("menu")
 	else:
 		show_screen("defeat")
+
+func make_blood_effect_assets() -> void:
+	var image := Image.create(9, 9, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0, 0, 0, 0))
+	for y in range(9):
+		for x in range(9):
+			var dx := float(x - 4)
+			var dy := float(y - 4)
+			if dx * dx + dy * dy <= 10.0 or (x == 4 and y <= 4):
+				image.set_pixel(x, y, Color("a91d27"))
+	blood_texture = ImageTexture.create_from_image(image)
+	red_flash_material = material(Color(0.9, 0.05, 0.08, 0.55), 0.75, true)
+
+func damage_player(amount: int) -> void:
+	if player_health <= 0: return
+	player_health = maxi(0, player_health - amount)
+	red_flash_timer = 0.16
+	set_player_red_flash(true)
+	spawn_blood_sprays()
+	if player_health <= 0:
+		finish_run(false)
+
+func set_player_red_flash(enabled: bool) -> void:
+	if not is_instance_valid(player): return
+	for item in player.find_children("*", "MeshInstance3D", true, false):
+		(item as MeshInstance3D).material_overlay = red_flash_material if enabled else null
+
+func spawn_blood_sprays() -> void:
+	if blood_texture == null or not is_instance_valid(player): return
+	for i in range(8):
+		var speck := Sprite3D.new()
+		speck.texture = blood_texture
+		speck.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		speck.pixel_size = 0.012
+		speck.modulate = Color("d92e38")
+		var start := player.global_position + Vector3(0, 1.15 + round_rng.randf_range(-0.2, 0.35), 0)
+		speck.global_position = start
+		add_child(speck)
+		var velocity := Vector3(round_rng.randf_range(-3.2, 3.2), round_rng.randf_range(1.0, 3.8), round_rng.randf_range(-3.2, 3.2))
+		blood_sprays.append({"node": speck, "velocity": velocity, "life": round_rng.randf_range(0.35, 0.65)})
+
+func update_blood_sprays(delta: float) -> void:
+	for i in range(blood_sprays.size() - 1, -1, -1):
+		var spray: Dictionary = blood_sprays[i]
+		var sprite: Sprite3D = spray.node
+		if not is_instance_valid(sprite):
+			blood_sprays.remove_at(i)
+			continue
+		var velocity: Vector3 = spray.velocity
+		velocity.y -= 8.0 * delta
+		sprite.global_position += velocity * delta
+		spray.velocity = velocity
+		spray.life -= delta
+		if spray.life <= 0.0:
+			sprite.queue_free()
+			blood_sprays.remove_at(i)
+		else:
+			blood_sprays[i] = spray
