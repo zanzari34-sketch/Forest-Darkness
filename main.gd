@@ -2104,28 +2104,42 @@ func spawn_edge_position(min_distance: float) -> Vector3:
 	return Vector3(-player_dir.x * 23.0, 0, -player_dir.y * 23.0) if selected_map == "forest" else Vector3(-player_dir.x * 27.0, 0, -player_dir.y * 27.0)
 
 func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) -> void:
-	var is_miniboss := not use_slingshot and not is_debug_spawn and round_rng.randf() < 0.30
+	var can_spawn_rare := not use_slingshot and not is_debug_spawn
+	var spawn_roll := round_rng.randf() if can_spawn_rare else 1.0
+	var is_super_rare := can_spawn_rare and spawn_roll < 0.10
+	var is_rare_miniboss := can_spawn_rare and spawn_roll >= 0.10 and spawn_roll < 0.40
+	var is_miniboss := is_super_rare or is_rare_miniboss
 	var enemy := CharacterBody3D.new()
-	enemy.name = "SlingshotPeasant" if use_slingshot else ("DemonForkMiniBoss" if is_miniboss else "ShortPitchforkPeasant")
+	enemy.name = "SlingshotPeasant" if use_slingshot else ("DemonForkBoss" if is_super_rare else ("ForkMiniBoss" if is_rare_miniboss else "ShortPitchforkPeasant"))
 	enemy.add_to_group("enemies")
 	enemy.add_to_group("peasants")
-	if is_miniboss:
+	if is_rare_miniboss:
 		enemy.add_to_group("mini_boss")
 		enemy.add_to_group("mini_bosses")
+	if is_super_rare:
+		enemy.add_to_group("super_boss")
+		enemy.add_to_group("super_rare_bosses")
 	if use_slingshot:
 		enemy.add_to_group("slingshot_peasants")
-	var health := 4 if is_miniboss else 2
-	var rare_trait: String = String(["speed", "resurrection", "fire"][round_rng.randi_range(0, 2)]) if is_miniboss else ""
+	var health := 8 if is_super_rare else (4 if is_rare_miniboss else 2)
+	var available_traits: Array[String] = ["speed", "resurrection", "fire"]
+	var rare_traits: Array[String] = []
+	var ability_count := 2 if is_super_rare else (1 if is_rare_miniboss else 0)
+	for i in range(ability_count):
+		var trait_index := round_rng.randi_range(0, available_traits.size() - 1)
+		rare_traits.append(available_traits[trait_index])
+		available_traits.remove_at(trait_index)
 	enemy.set_meta("health", health)
 	enemy.set_meta("max_health", health)
-	enemy.set_meta("experience_tier", "mini_boss" if is_miniboss else "common")
-	enemy.set_meta("experience_value", 5 if is_miniboss else 1)
+	enemy.set_meta("experience_tier", "boss" if is_super_rare else ("mini_boss" if is_rare_miniboss else "common"))
+	enemy.set_meta("experience_value", 12 if is_super_rare else (5 if is_rare_miniboss else 1))
 	enemy.set_meta("is_miniboss", is_miniboss)
-	enemy.set_meta("rare_trait", rare_trait)
+	enemy.set_meta("is_super_rare", is_super_rare)
+	enemy.set_meta("rare_traits", rare_traits)
 	enemy.set_meta("resurrected", false)
-	enemy.set_meta("contact_damage", 2 if is_miniboss else 1)
-	enemy.set_meta("move_speed_multiplier", 1.5 if rare_trait == "speed" else 1.0)
-	enemy.set_meta("attack_interval", 0.82 if rare_trait == "speed" else 1.25)
+	enemy.set_meta("contact_damage", 4 if is_super_rare else (2 if is_rare_miniboss else 1))
+	enemy.set_meta("move_speed_multiplier", 1.5 if rare_traits.has("speed") else 1.0)
+	enemy.set_meta("attack_interval", 0.82 if rare_traits.has("speed") else 1.25)
 	enemy.set_meta("fire_trail_clock", 0.0)
 	enemy.set_meta("attack_clock", round_rng.randf_range(0.2, 0.8))
 	enemy.set_meta("is_slingshot", use_slingshot)
@@ -2138,26 +2152,28 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 	body_shape.shape = capsule
 	body_shape.position.y = 0.77
 	enemy.add_child(body_shape)
-	make_peasant_variant(enemy, 2, use_slingshot, is_miniboss, rare_trait)
-	if is_miniboss:
-		enemy.scale = Vector3.ONE * 1.15
+	make_peasant_variant(enemy, 2, use_slingshot, is_super_rare, rare_traits)
+	if is_rare_miniboss:
+		enemy.scale = Vector3.ONE * 1.08
+	elif is_super_rare:
+		enemy.scale = Vector3.ONE * 1.20
 	enemy.position = spawn_edge_position(18.0)
 	add_child(enemy)
 
-func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = false, is_miniboss: bool = false, rare_trait: String = "") -> void:
+func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = false, is_demon: bool = false, rare_traits: Array[String] = []) -> void:
 	# Three readable design directions: 0) broad smock, 1) hooded reaper,
 	# 2) compact field worker with vest. Variant 2 is selected for clear limbs/weapon.
 	var shirt_colors := [Color("806246"), Color("514956"), Color("7a6342")]
 	var trouser_colors := [Color("3b3028"), Color("292b36"), Color("39332c")]
-	var shirt := material(Color("261a2c") if is_miniboss else shirt_colors[variant])
-	var pants := material(Color("19151f") if is_miniboss else trouser_colors[variant])
-	var vest := material(Color("351d32") if is_miniboss else Color("35443a"))
-	var skin := material(Color("493747") if is_miniboss else Color("bb865e"))
-	var straw := material(Color("39202c") if is_miniboss else Color("c7a350"))
-	var straw_shadow := material(Color("170f1c") if is_miniboss else Color("8a6b36"))
-	var boot := material(Color("17131a") if is_miniboss else Color("302721"))
-	var shaft := material(Color("3b2633") if is_miniboss else Color("68452b"))
-	var iron := material(Color("8c4052") if is_miniboss else Color("aaa999"), 0.42)
+	var shirt := material(Color("261a2c") if is_demon else shirt_colors[variant])
+	var pants := material(Color("19151f") if is_demon else trouser_colors[variant])
+	var vest := material(Color("351d32") if is_demon else Color("35443a"))
+	var skin := material(Color("493747") if is_demon else Color("bb865e"))
+	var straw := material(Color("39202c") if is_demon else Color("c7a350"))
+	var straw_shadow := material(Color("170f1c") if is_demon else Color("8a6b36"))
+	var boot := material(Color("17131a") if is_demon else Color("302721"))
+	var shaft := material(Color("3b2633") if is_demon else Color("68452b"))
+	var iron := material(Color("8c4052") if is_demon else Color("aaa999"), 0.42)
 	# Short proportions: boots, tapered trousers, compact shirt, neck and head.
 	add_capsule(parent, Vector3(-0.13, 0.27, 0), 0.105, 0.46, pants)
 	add_capsule(parent, Vector3(0.13, 0.27, 0), 0.105, 0.46, pants)
@@ -2171,7 +2187,7 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 	add_ball(parent, Vector3(0, 1.48, -0.20), Vector3(0.18, 0.07, 0.06), material(Color("453328")))
 	add_ball(parent, Vector3(-0.10, 1.42, -0.221), Vector3(0.035, 0.035, 0.025), material(Color("211c19")))
 	add_ball(parent, Vector3(0.10, 1.42, -0.221), Vector3(0.035, 0.035, 0.025), material(Color("211c19")))
-	if is_miniboss:
+	if is_demon:
 		var horn_mat := material(Color("9c314d"), 0.45, true)
 		var left_horn := add_capsule(parent, Vector3(-0.36, 1.68, 0.02), 0.045, 0.30, horn_mat)
 		left_horn.rotation.z = deg_to_rad(28.0)
@@ -2180,16 +2196,22 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 		var eye_glow := material(Color("ff3b64"), 0.25, true)
 		add_ball(parent, Vector3(-0.095, 1.42, -0.245), Vector3(0.045, 0.045, 0.025), eye_glow)
 		add_ball(parent, Vector3(0.095, 1.42, -0.245), Vector3(0.045, 0.045, 0.025), eye_glow)
+	if not rare_traits.is_empty():
+		var ability_names := {"speed": "СКОРОСТЬ", "resurrection": "ВОСКРЕШЕНИЕ", "fire": "ПОЖАР"}
+		var ability_text := ""
+		for trait_id in rare_traits:
+			if not ability_text.is_empty(): ability_text += " · "
+			ability_text += String(ability_names.get(trait_id, ""))
 		var ability_label := Label3D.new()
 		ability_label.name = "MiniBossAbilityLabel"
-		ability_label.text = "СКОРОСТЬ" if rare_trait == "speed" else ("ВОСКРЕШЕНИЕ" if rare_trait == "resurrection" else "ПОЖАР")
-		ability_label.position = Vector3(0, 2.08, 0)
+		ability_label.text = ability_text
+		ability_label.position = Vector3(0, 2.22 if is_demon else 2.08, 0)
 		ability_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		ability_label.font_size = 30
+		ability_label.font_size = 26
 		ability_label.pixel_size = 0.006
 		ability_label.outline_size = 6
 		ability_label.outline_modulate = Color("100d14")
-		ability_label.modulate = Color("82e8ff") if rare_trait == "speed" else (Color("d58aff") if rare_trait == "resurrection" else Color("ff9a42"))
+		ability_label.modulate = Color("ffe07a") if rare_traits.size() > 1 else (Color("82e8ff") if rare_traits[0] == "speed" else (Color("d58aff") if rare_traits[0] == "resurrection" else Color("ff9a42")))
 		parent.add_child(ability_label)
 	# Straw hat has a broad brim, raised crown, woven band and small stitch marks.
 	add_ball(parent, Vector3(0, 1.59, 0), Vector3(0.42, 0.075, 0.34), straw)
@@ -2300,7 +2322,8 @@ func update_peasants(delta: float) -> void:
 	if player_health <= 0: finish_run(false)
 
 func update_miniboss_fire_trail(enemy: CharacterBody3D, delta: float) -> void:
-	if not bool(enemy.get_meta("is_miniboss", false)) or String(enemy.get_meta("rare_trait", "")) != "fire":
+	var rare_traits: Array = enemy.get_meta("rare_traits", [])
+	if not bool(enemy.get_meta("is_miniboss", false)) or not rare_traits.has("fire"):
 		return
 	if enemy.velocity.length() < 0.8:
 		return
@@ -2480,7 +2503,8 @@ func damage_enemy(target: Node, amount: int) -> void:
 	var hp := int(target.get_meta("health", 2)) - amount
 	target.set_meta("health", hp)
 	if hp <= 0:
-		if bool(target.get_meta("is_miniboss", false)) and String(target.get_meta("rare_trait", "")) == "resurrection" and not bool(target.get_meta("resurrected", false)):
+		var rare_traits: Array = target.get_meta("rare_traits", [])
+		if bool(target.get_meta("is_miniboss", false)) and rare_traits.has("resurrection") and not bool(target.get_meta("resurrected", false)):
 			target.set_meta("resurrected", true)
 			target.set_meta("health", int(target.get_meta("max_health", 4)))
 			target.set_meta("attack_clock", 0.45)
@@ -2725,6 +2749,7 @@ func experience_for_tier(tier: String) -> int:
 
 func experience_tier_for_enemy(target: Node) -> String:
 	if target.is_in_group("main_boss"): return "main_boss"
+	if target.is_in_group("super_boss"): return "boss"
 	if target.is_in_group("boss"): return "boss"
 	if target.is_in_group("mini_boss"): return "mini_boss"
 	return "common"
