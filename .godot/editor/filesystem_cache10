@@ -1,0 +1,9 @@
+6d3b77f294a95ad2bb592a87da89201d
+::res://::1798054017
+main.gd::GDScript::6187029919959031477::1798052858::0::1::::<>Node3D<><>0<>0<><>::
+main.tscn::PackedScene::-1::1798048066::0::1::::<><><>0<>0<><>::res://main.gd
+::res://assets/::1798052833
+character_select.svg::CompressedTexture2D::2272402475870254377::1798052767::1798052788::1::::<><><>0<>0<>3484420689244a1f55dce17cb09fcc93<>res://.godot/imported/character_select.svg-1f839239c5e1d405c4f99e92f9cf72f3.ctex::
+desert_preview.svg::CompressedTexture2D::4345470517559333024::1798049672::1798050068::1::::<><><>0<>0<>39d0e9976d67b2914af5c9848dcc8f3a<>res://.godot/imported/desert_preview.svg-81ade9c7f25a87a579930d024b467a5c.ctex::
+forest_preview.svg::CompressedTexture2D::3277519778144259811::1798049671::1798050068::1::::<><><>0<>0<>fe80a58eb9a97d7abf55902b2ac9c1c2<>res://.godot/imported/forest_preview.svg-6db37add4b0f0d7bac53cdbea7d85e48.ctex::
+title_art.svg::CompressedTexture2D::6896568204266962233::1798049671::1798050068::1::::<><><>0<>0<>7b5ebff162dfffd70c372518e002b22e<>res://.godot/imported/title_art.svg-f20d346b153536f3cff0add490c25a27.ctex::

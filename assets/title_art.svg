@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#101922"/><stop offset=".55" stop-color="#29323a"/><stop offset="1" stop-color="#59413b"/></linearGradient>
+ <radialGradient id="moon"><stop stop-color="#fff1ce"/><stop offset=".55" stop-color="#dac9a2"/><stop offset="1" stop-color="#d9c8a0" stop-opacity="0"/></radialGradient>
+ <linearGradient id="coat" x2=".4" y2="1"><stop stop-color="#596557"/><stop offset="1" stop-color="#202a29"/></linearGradient>
+ <linearGradient id="skin" x2="0" y2="1"><stop stop-color="#9aa77b"/><stop offset="1" stop-color="#52624d"/></linearGradient>
+ <filter id="blur"><feGaussianBlur stdDeviation="24"/></filter>
+</defs>
+<rect width="1280" height="720" fill="url(#sky)"/>
+<circle cx="920" cy="182" r="116" fill="url(#moon)"/>
+<circle cx="920" cy="182" r="57" fill="#d9d3bb" opacity=".8"/>
+<path d="M0 450Q165 355 314 445T620 430T920 432T1280 405V720H0Z" fill="#26332e"/>
+<path d="M0 530Q190 425 365 520T690 497T1010 511T1280 470V720H0Z" fill="#192522"/>
+<ellipse cx="680" cy="556" rx="380" ry="78" fill="#c79b6d" opacity=".17" filter="url(#blur)"/>
+<path d="M0 575Q220 492 418 574T810 563T1280 550V720H0Z" fill="#151f1d"/>
+<!-- distant crooked forest -->
+<g fill="#17221e" opacity=".9">
+ <path d="M18 584V346L62 280L86 352L115 235L142 356L184 290L205 370L229 328V610Z"/>
+ <path d="M1040 579V335L1080 286L1102 350L1131 215L1161 354L1202 278L1221 360L1260 305V610Z"/>
+ <path d="M285 540V400L318 349L343 410L366 310L397 418L428 359L447 438V570Z" opacity=".6"/>
+ <path d="M858 552V385L890 330L918 404L951 305L977 404L1005 360L1023 432V578Z" opacity=".65"/>
+</g>
+<!-- looming foreground trunks -->
+<path d="M0 720V0Q70 108 56 270T100 504L133 720Z" fill="#111a18"/>
+<path d="M1280 720V0Q1202 121 1228 286T1175 510L1148 720Z" fill="#111a18"/>
+<path d="M66 321Q143 262 216 301L233 343Q151 328 91 376Z" fill="#111a18"/>
+<path d="M1210 316Q1142 267 1069 302L1050 342Q1130 324 1195 373Z" fill="#111a18"/>
+<!-- zombie survivor, painterly low-poly silhouette -->
+<ellipse cx="692" cy="649" rx="152" ry="35" fill="#0c1212" opacity=".75"/>
+<path d="M596 478Q574 519 565 596L538 630L578 645L622 611L648 544L678 540L689 614L722 646L766 633L742 593L735 513L766 453L716 420L626 428Z" fill="url(#coat)" stroke="#101816" stroke-width="10"/>
+<path d="M608 466L571 522L547 589L566 606L601 550L632 496Z" fill="#617258"/>
+<path d="M724 459L757 511L805 543L833 530L793 488L770 430Z" fill="#6b765d"/>
+<path d="M822 523L866 506L889 520L869 547L842 556L820 546Z" fill="#81906c"/>
+<path d="M584 472L551 523L522 555L499 543L525 491L553 441Z" fill="#889677"/>
+<path d="M495 542L472 558L482 579L508 569L527 552Z" fill="#9aa581"/>
+<path d="M646 399Q639 366 659 337Q687 303 718 327Q745 345 739 389L720 424L678 430Z" fill="url(#skin)" stroke="#28352d" stroke-width="7"/>
+<path d="M646 363L629 342L651 349L663 328L680 347L706 319L713 349L743 342L731 371Z" fill="#53644e"/>
+<path d="M659 377L680 367L691 378L676 387Z" fill="#f0c66e"/>
+<path d="M709 373L728 377L720 386L707 383Z" fill="#252b27"/>
+<path d="M670 407L710 399L727 410L705 420L682 418Z" fill="#35332d"/>
+<path d="M629 444L704 434L746 463L729 500L639 499L614 473Z" fill="#455449"/>
+<path d="M632 476L712 480L734 510L646 521L611 501Z" fill="#242e2b"/>
+<path d="M639 525L681 533L670 587L650 622L610 617L629 579Z" fill="#343c36"/>
+<path d="M704 522L741 514L749 571L779 612L746 630L711 593Z" fill="#29332f"/>
+<path d="M476 574L493 562L514 575L504 591L481 594Z" fill="#9aa581"/>
+<path d="M467 576L448 599M484 580L462 609M502 582L486 610" stroke="#d0c3a0" stroke-width="7" stroke-linecap="round"/>
+<path d="M862 533L878 517L898 527L890 544L868 552Z" fill="#778569"/>
+<path d="M871 533L894 556M858 542L874 568M845 547L855 572" stroke="#d0c3a0" stroke-width="7" stroke-linecap="round"/>
+<!-- small bats crossing the moon -->
+<g fill="#111819"><path d="M829 174l-22-17 8 24-19 6 24 6 10 17 10-17 24-6-20-6 7-24z"/><path d="M1008 253l-16-12 5 17-14 4 17 4 8 12 7-12 17-4-14-4 5-17z"/><path d="M794 260l-13-10 4 13-11 3 14 4 6 9 6-9 13-4-11-3 4-13z"/></g>
+<rect width="1280" height="720" fill="url(#shade)" opacity="0"/>
+<linearGradient id="shade" x2="1"><stop stop-color="#070d11" stop-opacity=".35"/><stop offset=".7" stop-color="#070d11" stop-opacity="0"/></linearGradient>
+</svg>

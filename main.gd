@@ -1,0 +1,1479 @@
+extends Node3D
+
+const WALK_SPEED := 4.0
+const TURN_SPEED := 10.0
+const SWIPE_GAP := 0.16
+const SWIPE_COOLDOWN := 0.32
+const AUTO_ATTACK_RANGE := 1.75
+
+var player: CharacterBody3D
+var camera: Camera3D
+var forest_root: Node3D
+var desert_root: Node3D
+var environment: Environment
+var sky_material: ProceduralSkyMaterial
+var zombie_visual: Node3D
+var bat_visual: Node3D
+var bat_left_wing: Node3D
+var bat_right_wing: Node3D
+var left_arm: Node3D
+var right_arm: Node3D
+var left_claw: Area3D
+var right_claw: Area3D
+var ui: CanvasLayer
+var panel: PanelContainer
+var content: VBoxContainer
+var hint: Label
+var screen_art: TextureRect
+var preview_frame: Panel
+var preview_rotation_slider: HSlider
+var preview_container: SubViewportContainer
+var preview_viewport: SubViewport
+var preview_world_root: Node3D
+var preview_model: Node3D
+var preview_camera: Camera3D
+var hud_panel: PanelContainer
+var health_label: Label
+var health_bar: ProgressBar
+var round_label: Label
+var boss_panel: PanelContainer
+var boss_health_label: Label
+var boss_health_bar: ProgressBar
+var selected_character := "zombie"
+var selected_map := "forest"
+var profile := {"forest_kills": 0, "bat_achievement_ready": false, "bat_unlocked": false}
+var player_health := 10
+var player_max_health := 10
+var current_round := 0
+var round_spawned := 0
+var round_kills := 0
+var round_elapsed := 0.0
+var round_spawn_clock := 0.0
+var round_rng := RandomNumberGenerator.new()
+var boss: CharacterBody3D
+var boss_health := 20
+var boss_state := ""
+var boss_state_timer := 0.0
+var boss_contact_cooldown := 0.0
+var boss_ability_index := 0
+var boss_charge_direction := Vector3.ZERO
+var boss_charge_hit := false
+var boss_jump_start := Vector3.ZERO
+var boss_jump_target := Vector3.ZERO
+var boss_jump_elapsed := 0.0
+var screen := "menu"
+var attack_busy := false
+var attack_index := 0
+var swing_serial := 0
+var attack_target: Node3D
+var bat_projectiles: Array[Dictionary] = []
+var camera_yaw := 0.0
+var camera_pitch := deg_to_rad(32.0)
+var orbiting_camera := false
+
+func _ready() -> void:
+	round_rng.randomize()
+	make_controls()
+	load_profile()
+	make_world()
+	make_player()
+	make_interface()
+	show_screen("menu")
+
+func make_controls() -> void:
+	for action in ["move_left", "move_right", "move_forward", "move_back"]:
+		if not InputMap.has_action(action):
+			InputMap.add_action(action)
+	var key_map := {
+		"move_left": [KEY_A, KEY_LEFT],
+		"move_right": [KEY_D, KEY_RIGHT],
+		"move_forward": [KEY_W, KEY_UP],
+		"move_back": [KEY_S, KEY_DOWN]
+	}
+	for action in key_map:
+		for key_code in key_map[action]:
+			var key := InputEventKey.new()
+			key.physical_keycode = key_code
+			InputMap.action_add_event(action, key)
+
+func make_world() -> void:
+	var world := WorldEnvironment.new()
+	environment = Environment.new()
+	environment.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	sky_material = ProceduralSkyMaterial.new()
+	sky_material.sky_top_color = Color("111b24")
+	sky_material.sky_horizon_color = Color("283129")
+	sky_material.ground_bottom_color = Color("111714")
+	sky_material.ground_horizon_color = Color("283129")
+	sky.sky_material = sky_material
+	environment.sky = sky
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color("78877b")
+	environment.ambient_light_energy = 0.42
+	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	environment.fog_enabled = true
+	environment.fog_light_color = Color("303b35")
+	environment.fog_density = 0.012
+	world.environment = environment
+	add_child(world)
+	var moon := DirectionalLight3D.new()
+	moon.rotation_degrees = Vector3(-48, -32, 0)
+	moon.light_color = Color("9daec0")
+	moon.light_energy = 0.52
+	moon.shadow_enabled = true
+	add_child(moon)
+	forest_root = Node3D.new()
+	forest_root.name = "Map_GothicForest"
+	add_child(forest_root)
+	make_ground(forest_root, Color("202b25"))
+	make_forest(forest_root)
+	desert_root = Node3D.new()
+	desert_root.name = "Map_Desert"
+	add_child(desert_root)
+	make_ground(desert_root, Color("b28a52"), 110.0)
+	make_desert(desert_root)
+	desert_root.visible = false
+
+func make_ground(parent: Node3D, color: Color, visual_radius := 56.0) -> void:
+	var ground := StaticBody3D.new()
+	ground.name = "MapGround"
+	var floor_mesh := MeshInstance3D.new()
+	var disc := CylinderMesh.new()
+	disc.top_radius = visual_radius
+	disc.bottom_radius = visual_radius
+	disc.height = 0.35
+	disc.radial_segments = 96
+	floor_mesh.mesh = disc
+	floor_mesh.position.y = -0.18
+	var floor_mat := StandardMaterial3D.new()
+	floor_mat.albedo_color = color
+	floor_mat.roughness = 1.0
+	floor_mesh.material_override = floor_mat
+	ground.add_child(floor_mesh)
+	var floor_shape := CollisionShape3D.new()
+	var disc_shape := CylinderShape3D.new()
+	disc_shape.radius = 56.0
+	disc_shape.height = 0.45
+	floor_shape.shape = disc_shape
+	floor_shape.position.y = -0.20
+	ground.add_child(floor_shape)
+	parent.add_child(ground)
+
+func make_desert(parent: Node3D) -> void:
+	var sand := material(Color("b98c52"), 1.0)
+	var sand_lit := material(Color("cda267"), 1.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7341
+	# Broad low dunes roll out from beyond the open starting basin.
+	for i in range(28):
+		var angle := TAU * float(i) / 28.0 + rng.randf_range(-0.035, 0.035)
+		var radius := 43.0 + rng.randf_range(-0.8, 0.8)
+		var dune := MeshInstance3D.new()
+		var mound := SphereMesh.new()
+		mound.radius = 1.0
+		mound.height = 1.4
+		dune.mesh = mound
+		dune.material_override = sand_lit if i % 3 == 0 else sand
+		var width := rng.randf_range(16.0, 20.0)
+		var length := rng.randf_range(20.0, 26.0)
+		var rise := rng.randf_range(8.0, 11.0)
+		dune.scale = Vector3(width, rise, length)
+		dune.position = Vector3(cos(angle) * radius, -0.35, sin(angle) * radius)
+		dune.rotation.y = angle
+		parent.add_child(dune)
+		var dune_blocker := StaticBody3D.new()
+		dune_blocker.name = "DuneBoundary"
+		dune_blocker.position = dune.position
+		dune_blocker.rotation.y = dune.rotation.y
+		var dune_shape_node := CollisionShape3D.new()
+		var dune_shape := SphereShape3D.new()
+		dune_shape.radius = 1.0
+		dune_shape_node.shape = dune_shape
+		dune_shape_node.position.y = 0.65
+		dune_shape_node.scale = Vector3(width * 0.72, rise * 0.70, length * 0.72)
+		dune_blocker.add_child(dune_shape_node)
+		parent.add_child(dune_blocker)
+	# More distant ridgelines keep the view full beyond the blocking dune ring.
+	for i in range(72):
+		var angle := rng.randf_range(0.0, TAU)
+		var radius := rng.randf_range(50.0, 101.0)
+		var distant_dune := MeshInstance3D.new()
+		var dune_mesh := SphereMesh.new()
+		dune_mesh.radius = 1.0
+		dune_mesh.height = 1.4
+		distant_dune.mesh = dune_mesh
+		distant_dune.material_override = sand_lit if i % 4 == 0 else sand
+		var distant_width := rng.randf_range(8.0, 17.0)
+		var distant_rise := rng.randf_range(4.0, 8.0)
+		var distant_length := rng.randf_range(16.0, 30.0)
+		distant_dune.scale = Vector3(distant_width, distant_rise, distant_length)
+		distant_dune.position = Vector3(cos(angle) * radius, -0.4, sin(angle) * radius)
+		distant_dune.rotation.y = rng.randf_range(0.0, TAU)
+		parent.add_child(distant_dune)
+	# A few bleached stones give the dunes scale without cluttering the play area.
+	for i in range(48):
+		var angle := rng.randf_range(0.0, TAU)
+		var radius := rng.randf_range(47.0, 103.0)
+		var rock := MeshInstance3D.new()
+		var rock_mesh := SphereMesh.new()
+		rock_mesh.radius = rng.randf_range(0.4, 0.9)
+		rock_mesh.height = rock_mesh.radius * 1.1
+		rock.mesh = rock_mesh
+		rock.material_override = material(Color("89734f"), 1.0)
+		rock.scale = Vector3(1.4, 0.7, 1.0)
+		rock.position = Vector3(cos(angle) * radius, 0.02, sin(angle) * radius)
+		parent.add_child(rock)
+
+func make_forest(parent: Node3D) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 60417
+	var trunk_mat := material(Color("382f2a"), 1.0)
+	var bark_light := material(Color("514139"), 1.0)
+	var leaf_mats := [material(Color("17251f"), 1.0), material(Color("1c2a22"), 1.0), material(Color("263127"), 1.0)]
+	for i in range(400):
+		var angle := rng.randf_range(0.0, TAU)
+		var radius := rng.randf_range(24.0, 47.8)
+		var pos := Vector3(cos(angle) * radius, 0, sin(angle) * radius)
+		var tall := rng.randf_range(5.0, 9.0)
+		var trunk_body := StaticBody3D.new()
+		trunk_body.name = "TreeTrunk"
+		trunk_body.position = pos
+		var trunk_hitbox := CollisionShape3D.new()
+		var trunk_shape := CylinderShape3D.new()
+		trunk_shape.radius = 0.30
+		trunk_shape.height = tall
+		trunk_hitbox.shape = trunk_shape
+		trunk_hitbox.position.y = tall * 0.5
+		trunk_body.add_child(trunk_hitbox)
+		parent.add_child(trunk_body)
+		var trunk := MeshInstance3D.new()
+		var cylinder := CylinderMesh.new()
+		cylinder.top_radius = rng.randf_range(0.20, 0.34)
+		cylinder.bottom_radius = cylinder.top_radius * 1.55
+		cylinder.height = tall
+		trunk.mesh = cylinder
+		trunk.material_override = trunk_mat if i % 3 else bark_light
+		trunk.position = Vector3(0, tall * 0.5, 0)
+		trunk_body.add_child(trunk)
+		# Tall, layered canopies hide the horizon and make the woods feel unbounded.
+		for layer in range(3):
+			var crown := MeshInstance3D.new()
+			var cone := CylinderMesh.new()
+			cone.top_radius = 0.0
+			cone.bottom_radius = rng.randf_range(1.7, 2.8) * (1.0 - layer * 0.12)
+			cone.height = rng.randf_range(3.0, 4.4)
+			crown.mesh = cone
+			crown.material_override = leaf_mats[rng.randi_range(0, leaf_mats.size() - 1)]
+			crown.position = pos + Vector3(0, tall * 0.55 + layer * 1.7, 0)
+			parent.add_child(crown)
+		# Scattered roots break up the tree line at ground level.
+		if i % 2 == 0:
+			var root := MeshInstance3D.new()
+			var root_mesh := BoxMesh.new()
+			root_mesh.size = Vector3(0.28, 0.22, rng.randf_range(1.0, 1.7))
+			root.mesh = root_mesh
+			root.material_override = trunk_mat
+			root.position = pos + Vector3(0, 0.12, 0)
+			root.rotation.y = rng.randf_range(0, TAU)
+			parent.add_child(root)
+	# Low moss and stones suggest a path without marking a map edge.
+	for i in range(240):
+		var angle := rng.randf_range(0.0, TAU)
+		var radius := rng.randf_range(8.0, 35.0)
+		var stone := MeshInstance3D.new()
+		var mesh := SphereMesh.new()
+		mesh.radius = rng.randf_range(0.10, 0.32)
+		mesh.height = mesh.radius * 0.6
+		stone.mesh = mesh
+		stone.material_override = material(Color("343a32"), 1.0)
+		stone.position = Vector3(cos(angle) * radius, 0.02, sin(angle) * radius)
+		stone.scale.y = 0.35
+		parent.add_child(stone)
+	# Continuous blocking tree ring conceals the round arena edge.
+	for i in range(224):
+		var angle := TAU * float(i) / 224.0
+		var tall := 12.0 + rng.randf_range(-1.0, 1.0)
+		var pos := Vector3(cos(angle) * 50.5, 0, sin(angle) * 50.5)
+		var trunk_body := StaticBody3D.new()
+		trunk_body.name = "ForestBoundaryTree"
+		trunk_body.position = pos
+		var trunk_hitbox := CollisionShape3D.new()
+		var trunk_shape := CylinderShape3D.new()
+		trunk_shape.radius = 0.80
+		trunk_shape.height = tall
+		trunk_hitbox.shape = trunk_shape
+		trunk_hitbox.position.y = tall * 0.5
+		trunk_body.add_child(trunk_hitbox)
+		var trunk := MeshInstance3D.new()
+		var bark := CylinderMesh.new()
+		bark.top_radius = 0.48
+		bark.bottom_radius = 0.78
+		bark.height = tall
+		trunk.mesh = bark
+		trunk.material_override = bark_light
+		trunk.position.y = tall * 0.5
+		trunk_body.add_child(trunk)
+		parent.add_child(trunk_body)
+		for layer in range(3):
+			var crown := MeshInstance3D.new()
+			var canopy := CylinderMesh.new()
+			canopy.top_radius = 0.0
+			canopy.bottom_radius = 5.0 - layer * 0.35
+			canopy.height = 5.0
+			crown.mesh = canopy
+			crown.material_override = leaf_mats[(i + layer) % leaf_mats.size()]
+			crown.position = pos + Vector3(0, tall * 0.54 + layer * 1.5, 0)
+			parent.add_child(crown)
+
+func make_player() -> void:
+	player = CharacterBody3D.new()
+	player.name = "Zombie"
+	player.position = Vector3(0, 0.08, 0)
+	add_child(player)
+	var capsule := CollisionShape3D.new()
+	var shape := CapsuleShape3D.new()
+	shape.radius = 0.44
+	shape.height = 1.75
+	capsule.shape = shape
+	capsule.position.y = 0.88
+	player.add_child(capsule)
+	zombie_visual = Node3D.new()
+	zombie_visual.name = "ZombieModel"
+	player.add_child(zombie_visual)
+	var figure: Node3D = zombie_visual
+	var skin := material(Color("728768"), 0.92)
+	var skin_shadow := material(Color("4e604b"), 0.94)
+	var coat := material(Color("303b35"), 0.95)
+	var coat_light := material(Color("4b5143"), 0.98)
+	var leather := material(Color("372c27"), 0.9)
+	var bone := material(Color("c6b995"), 0.76)
+	var metal := material(Color("777b68"), 0.62)
+	var eye := material(Color("d3a454"), 0.35, true)
+	var shadow := material(Color("20251f"), 0.9)
+	# A tapered rib cage under a torn, layered coat gives the silhouette a clear waist and shoulders.
+	var chest := CylinderMesh.new()
+	chest.top_radius = 0.34
+	chest.bottom_radius = 0.43
+	chest.height = 0.92
+	var torso := MeshInstance3D.new()
+	torso.mesh = chest
+	torso.position = Vector3(0, 0.98, 0.015)
+	torso.material_override = coat
+	figure.add_child(torso)
+	add_box(figure, Vector3(0, 1.30, -0.015), Vector3(0.69, 0.18, 0.43), coat_light)
+	# Layered, uneven coat panels and a visible belt.
+	add_box(figure, Vector3(-0.22, 0.53, 0.05), Vector3(0.28, 0.65, 0.34), coat_light, Vector3(0, 0, -0.08))
+	add_box(figure, Vector3(0.20, 0.55, 0.04), Vector3(0.30, 0.59, 0.34), coat, Vector3(0, 0, 0.06))
+	add_box(figure, Vector3(0.02, 0.42, 0.05), Vector3(0.27, 0.40, 0.31), leather, Vector3(0, 0, -0.07))
+	add_box(figure, Vector3(0, 0.72, -0.235), Vector3(0.67, 0.12, 0.055), leather)
+	add_box(figure, Vector3(0, 0.72, -0.275), Vector3(0.12, 0.14, 0.035), metal)
+	add_box(figure, Vector3(-0.26, 0.88, -0.245), Vector3(0.10, 0.22, 0.035), coat_light, Vector3(0, 0, -0.25))
+	add_box(figure, Vector3(0.26, 0.92, -0.245), Vector3(0.10, 0.18, 0.035), coat_light, Vector3(0, 0, 0.30))
+	# Separate thighs, knees, shin wraps and heavy boots.
+	for side in [-1, 1]:
+		var x: float = side * 0.20
+		add_capsule(figure, Vector3(x, 0.35, 0.01), 0.15, 0.62, coat)
+		add_ball(figure, Vector3(x, 0.18, -0.015), Vector3(0.16, 0.13, 0.16), leather)
+		add_box(figure, Vector3(x, 0.09, -0.11), Vector3(0.29, 0.18, 0.43), leather, Vector3(0, 0, side * -0.03))
+		add_box(figure, Vector3(x, 0.32, -0.035), Vector3(0.31, 0.07, 0.32), coat_light, Vector3(0, 0, side * 0.05))
+	# Neck, shaped skull, brow ridge, jaw, torn ear and asymmetric eyes.
+	add_capsule(figure, Vector3(0, 1.42, 0.02), 0.14, 0.28, skin_shadow)
+	add_ball(figure, Vector3(0, 1.70, -0.005), Vector3(0.36, 0.40, 0.34), skin)
+	add_ball(figure, Vector3(-0.31, 1.67, 0.025), Vector3(0.10, 0.16, 0.11), skin_shadow)
+	add_ball(figure, Vector3(0.31, 1.69, 0.015), Vector3(0.09, 0.12, 0.10), skin)
+	add_box(figure, Vector3(0, 1.47, -0.255), Vector3(0.40, 0.18, 0.20), skin_shadow, Vector3(0.12, 0, 0))
+	add_box(figure, Vector3(-0.15, 1.76, -0.295), Vector3(0.14, 0.075, 0.07), skin_shadow, Vector3(0, 0, -0.10))
+	add_box(figure, Vector3(0.14, 1.75, -0.292), Vector3(0.12, 0.06, 0.07), skin_shadow, Vector3(0, 0, 0.08))
+	add_ball(figure, Vector3(-0.15, 1.68, -0.326), Vector3(0.073, 0.065, 0.045), eye)
+	add_ball(figure, Vector3(0.15, 1.67, -0.32), Vector3(0.045, 0.047, 0.035), shadow)
+	add_box(figure, Vector3(-0.055, 1.54, -0.34), Vector3(0.12, 0.055, 0.045), bone, Vector3(0, 0, -0.12))
+	add_box(figure, Vector3(0.09, 1.50, -0.325), Vector3(0.09, 0.05, 0.05), shadow, Vector3(0, 0, 0.15))
+	add_box(figure, Vector3(-0.19, 1.89, -0.11), Vector3(0.22, 0.10, 0.18), coat_light, Vector3(0, 0, -0.25))
+	# Shoulder caps and arm sockets stay independent so future inventory parts can replace each hand.
+	add_ball(figure, Vector3(-0.48, 1.27, 0), Vector3(0.23, 0.24, 0.23), coat_light)
+	add_ball(figure, Vector3(0.48, 1.27, 0), Vector3(0.23, 0.24, 0.23), skin_shadow)
+	left_arm = make_arm(figure, Vector3(-0.50, 1.26, 0), skin, skin_shadow, true)
+	right_arm = make_arm(figure, Vector3(0.50, 1.26, 0), skin, bone, false)
+	left_claw = make_claw_area(left_arm, "LeftClaw", metal, bone)
+	right_claw = make_claw_area(right_arm, "RightClaw", metal, bone)
+	make_bat_visual()
+	set_character_visuals()
+	# Camera is a world-space follower, never a child of the rotating character.
+	camera = Camera3D.new()
+	camera.current = true
+	add_child(camera)
+	update_camera()
+
+func make_arm(parent: Node3D, offset: Vector3, arm_mat: Material, hand_mat: Material, left: bool) -> Node3D:
+	var pivot := Node3D.new()
+	pivot.position = offset
+	pivot.name = "LeftArmSlot" if left else "RightArmSlot"
+	pivot.rotation.z = -0.18 if left else 0.18
+	parent.add_child(pivot)
+	# Broad upper arm, bent forearm and palm: reads as an arm at rest, not a hanging leg.
+	add_capsule(pivot, Vector3(0, -0.23, -0.015), 0.18, 0.44, arm_mat)
+	add_ball(pivot, Vector3(0, -0.43, -0.055), Vector3(0.20, 0.18, 0.20), arm_mat)
+	add_capsule(pivot, Vector3(0, -0.58, -0.07), 0.16, 0.38, arm_mat)
+	add_ball(pivot, Vector3(0, -0.78, -0.12), Vector3(0.25, 0.17, 0.24), hand_mat)
+	add_box(pivot, Vector3(0, -0.48, -0.18), Vector3(0.30, 0.10, 0.08), material(Color("4c5145"), 0.8))
+	return pivot
+
+func make_bat_visual() -> void:
+	bat_visual = Node3D.new()
+	bat_visual.name = "BatModel"
+	player.add_child(bat_visual)
+	var fur := material(Color("272738"), 0.93)
+	var fur_light := material(Color("4a4052"), 0.92)
+	var eye_mat := material(Color("e05758"), 0.32, true)
+	var ear_mat := material(Color("352936"), 0.9)
+	add_capsule(bat_visual, Vector3(0, 0.82, 0), 0.22, 0.78, fur)
+	add_ball(bat_visual, Vector3(0, 1.34, -0.02), Vector3(0.34, 0.30, 0.30), fur)
+	for side in [-1, 1]:
+		var ear := CylinderMesh.new()
+		ear.top_radius = 0.015
+		ear.bottom_radius = 0.12
+		ear.height = 0.44
+		var ear_mesh := MeshInstance3D.new()
+		ear_mesh.mesh = ear
+		ear_mesh.material_override = ear_mat
+		ear_mesh.position = Vector3(side * 0.20, 1.60, -0.01)
+		ear_mesh.rotation.z = side * -0.28
+		bat_visual.add_child(ear_mesh)
+		add_ball(bat_visual, Vector3(side * 0.13, 1.38, -0.275), Vector3(0.07, 0.065, 0.045), eye_mat)
+	bat_left_wing = make_bat_wing(bat_visual, true, fur_light)
+	bat_left_wing.position = Vector3(-0.15, 1.13, 0.04)
+	bat_right_wing = make_bat_wing(bat_visual, false, fur_light)
+	bat_right_wing.position = Vector3(0.15, 1.13, 0.04)
+
+func make_bat_wing(parent: Node3D, left_side: bool, wing_material: Material) -> Node3D:
+	var pivot := Node3D.new()
+	var direction := -1.0 if left_side else 1.0
+	var vertices := PackedVector3Array([
+		Vector3.ZERO,
+		Vector3(direction * 1.08, 0.16, 0),
+		Vector3(direction * 0.84, -0.12, 0),
+		Vector3(direction * 0.64, 0.09, 0),
+		Vector3(direction * 0.48, -0.20, 0),
+		Vector3(direction * 0.32, 0.06, 0),
+		Vector3(direction * 0.18, -0.16, 0),
+		Vector3(0, -0.09, 0)
+	])
+	var indices := PackedInt32Array([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var wing_mesh := ArrayMesh.new()
+	wing_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var surface := MeshInstance3D.new()
+	surface.mesh = wing_mesh
+	var surface_material := wing_material as StandardMaterial3D
+	surface_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	surface.material_override = surface_material
+	pivot.add_child(surface)
+	for end_x in [0.30, 0.58, 0.82, 1.04]:
+		var vein := MeshInstance3D.new()
+		var line := BoxMesh.new()
+		line.size = Vector3(end_x, 0.025, 0.025)
+		vein.mesh = line
+		vein.material_override = material(Color("8a7180"), 0.8)
+		vein.position = Vector3(direction * end_x * 0.5, 0.015, -0.015)
+		vein.rotation.z = direction * 0.12
+		pivot.add_child(vein)
+	parent.add_child(pivot)
+	return pivot
+
+func set_character_visuals() -> void:
+	if zombie_visual == null or bat_visual == null:
+		return
+	zombie_visual.visible = selected_character == "zombie"
+	bat_visual.visible = selected_character == "bat"
+
+func update_character_preview() -> void:
+	if screen != "character":
+		return
+	player.visible = false
+	if is_instance_valid(preview_model):
+		preview_model.queue_free()
+	var source: Node3D = zombie_visual if selected_character == "zombie" else bat_visual
+	preview_model = source.duplicate() as Node3D
+	preview_model.position = Vector3.ZERO
+	preview_model.rotation.y = deg_to_rad(preview_rotation_slider.value)
+	preview_world_root.add_child(preview_model)
+
+func make_claw_area(parent: Node3D, node_name: String, claw_mat: Material, tip_mat: Material) -> Area3D:
+	var claw := Area3D.new()
+	claw.name = node_name
+	claw.monitoring = false
+	claw.monitorable = true
+	claw.collision_layer = 0
+	claw.collision_mask = 3
+	var shape_node := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(0.68, 0.34, 0.65)
+	shape_node.shape = shape
+	shape_node.position = Vector3(0, -0.88, -0.25)
+	claw.add_child(shape_node)
+	parent.add_child(claw)
+	add_box(claw, Vector3(0, -0.86, -0.13), Vector3(0.40, 0.16, 0.26), claw_mat)
+	# Separate knuckles and hooked bone talons form one replaceable hand assembly.
+	for i in range(4):
+		var x := (i - 1.5) * 0.115
+		add_ball(claw, Vector3(x, -0.86, -0.25), Vector3(0.09, 0.085, 0.11), claw_mat)
+		var talon := CylinderMesh.new()
+		talon.top_radius = 0.012
+		talon.bottom_radius = 0.047
+		talon.height = 0.25
+		var segment := MeshInstance3D.new()
+		segment.mesh = talon
+		segment.material_override = tip_mat
+		segment.position = Vector3(x, -0.84, -0.39)
+		segment.rotation.x = -1.12
+		claw.add_child(segment)
+		var hook := CylinderMesh.new()
+		hook.top_radius = 0.0
+		hook.bottom_radius = 0.034
+		hook.height = 0.18
+		var point := MeshInstance3D.new()
+		point.mesh = hook
+		point.material_override = tip_mat
+		point.position = Vector3(x, -0.93, -0.51)
+		point.rotation.x = -1.70
+		claw.add_child(point)
+	claw.area_entered.connect(_on_claw_area_entered.bind(claw))
+	claw.body_entered.connect(_on_claw_body_entered.bind(claw))
+	return claw
+
+func add_capsule(parent: Node3D, at: Vector3, radius: float, height: float, mat: Material) -> MeshInstance3D:
+	var item := MeshInstance3D.new()
+	var mesh := CapsuleMesh.new()
+	mesh.radius = radius
+	mesh.height = height
+	item.mesh = mesh
+	item.position = at
+	item.material_override = mat
+	parent.add_child(item)
+	return item
+
+func add_ball(parent: Node3D, at: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
+	var item := MeshInstance3D.new()
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.5
+	mesh.height = 1.0
+	item.mesh = mesh
+	item.scale = size * 2.0
+	item.position = at
+	item.material_override = mat
+	parent.add_child(item)
+	return item
+
+func add_box(parent: Node3D, at: Vector3, size: Vector3, mat: Material, rot := Vector3.ZERO) -> MeshInstance3D:
+	var item := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	item.mesh = mesh
+	item.position = at
+	item.rotation = rot
+	item.material_override = mat
+	parent.add_child(item)
+	return item
+
+func material(color: Color, rough := 0.85, unshaded := false) -> StandardMaterial3D:
+	var result := StandardMaterial3D.new()
+	result.albedo_color = color
+	result.roughness = rough
+	if unshaded:
+		result.emission_enabled = true
+		result.emission = color
+	return result
+
+func make_interface() -> void:
+	ui = CanvasLayer.new()
+	add_child(ui)
+	var root := Control.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(root)
+	screen_art = TextureRect.new()
+	screen_art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	screen_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	screen_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	screen_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(screen_art)
+	preview_container = SubViewportContainer.new()
+	preview_container.stretch = true
+	preview_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview_container.visible = false
+	preview_viewport = SubViewport.new()
+	preview_viewport.size = Vector2i(640, 720)
+	preview_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	preview_viewport.own_world_3d = true
+	preview_container.add_child(preview_viewport)
+	root.add_child(preview_container)
+	var preview_environment_node := WorldEnvironment.new()
+	var preview_environment := Environment.new()
+	preview_environment.background_mode = Environment.BG_COLOR
+	preview_environment.background_color = Color("26332f")
+	preview_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	preview_environment.ambient_light_color = Color("d0d5c1")
+	preview_environment.ambient_light_energy = 0.8
+	preview_environment_node.environment = preview_environment
+	preview_viewport.add_child(preview_environment_node)
+	var preview_light := DirectionalLight3D.new()
+	preview_light.rotation_degrees = Vector3(-35, -25, 0)
+	preview_light.light_color = Color("fff1d2")
+	preview_light.light_energy = 1.15
+	preview_viewport.add_child(preview_light)
+	preview_world_root = Node3D.new()
+	preview_viewport.add_child(preview_world_root)
+	preview_camera = Camera3D.new()
+	preview_camera.current = true
+	preview_camera.fov = 52.0
+	preview_camera.position = Vector3(0, 2.4, -5.0)
+	preview_viewport.add_child(preview_camera)
+	preview_camera.look_at(Vector3(0, 1.0, 0), Vector3.UP)
+	preview_frame = Panel.new()
+	preview_frame.position = Vector2(730, 54)
+	preview_frame.size = Vector2(520, 610)
+	var preview_style := StyleBoxFlat.new()
+	preview_style.bg_color = Color(0.035, 0.05, 0.052, 0.08)
+	preview_style.border_color = Color("75816c")
+	preview_style.set_border_width_all(1)
+	preview_style.set_corner_radius_all(3)
+	preview_frame.add_theme_stylebox_override("panel", preview_style)
+	var preview_label := Label.new()
+	preview_label.position = Vector2(26, 18)
+	preview_label.text = "3D-ПРЕДПРОСМОТР"
+	preview_label.add_theme_font_size_override("font_size", 13)
+	preview_label.add_theme_color_override("font_color", Color("d5d9c9"))
+	preview_frame.add_child(preview_label)
+	preview_rotation_slider = HSlider.new()
+	preview_rotation_slider.min_value = -180
+	preview_rotation_slider.max_value = 180
+	preview_rotation_slider.step = 1
+	preview_rotation_slider.value = 0
+	preview_rotation_slider.value_changed.connect(_on_preview_rotation_changed)
+	preview_frame.add_child(preview_rotation_slider)
+	root.add_child(preview_frame)
+	panel = PanelContainer.new()
+	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	panel.custom_minimum_size = Vector2(440, 470)
+	panel.position = Vector2(800, 115)
+	panel.size = Vector2(440, 470)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.035, 0.05, 0.052, 0.94)
+	style.border_color = Color("71806b")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	style.content_margin_left = 34
+	style.content_margin_right = 34
+	style.content_margin_top = 30
+	style.content_margin_bottom = 30
+	panel.add_theme_stylebox_override("panel", style)
+	root.add_child(panel)
+	content = VBoxContainer.new()
+	content.add_theme_constant_override("separation", 14)
+	content.alignment = BoxContainer.ALIGNMENT_CENTER
+	panel.add_child(content)
+	hint = Label.new()
+	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	hint.position.y = -48
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hint.add_theme_font_size_override("font_size", 15)
+	hint.add_theme_color_override("font_color", Color("c4c9bd"))
+	root.add_child(hint)
+	hud_panel = PanelContainer.new()
+	hud_panel.position = Vector2(22, 18)
+	hud_panel.custom_minimum_size = Vector2(390, 62)
+	hud_panel.visible = false
+	root.add_child(hud_panel)
+	var hud_box := VBoxContainer.new()
+	hud_box.add_theme_constant_override("separation", 3)
+	hud_panel.add_child(hud_box)
+	health_label = Label.new()
+	health_label.add_theme_color_override("font_color", Color("f0eadb"))
+	hud_box.add_child(health_label)
+	health_bar = ProgressBar.new()
+	health_bar.show_percentage = false
+	health_bar.custom_minimum_size.y = 14
+	var health_bg := StyleBoxFlat.new()
+	health_bg.bg_color = Color("55585a")
+	health_bg.set_corner_radius_all(2)
+	var health_fill := StyleBoxFlat.new()
+	health_fill.bg_color = Color("b72d35")
+	health_fill.set_corner_radius_all(2)
+	health_bar.add_theme_stylebox_override("background", health_bg)
+	health_bar.add_theme_stylebox_override("fill", health_fill)
+	hud_box.add_child(health_bar)
+	round_label = Label.new()
+	round_label.add_theme_color_override("font_color", Color("f0eadb"))
+	hud_box.add_child(round_label)
+	boss_panel = PanelContainer.new()
+	boss_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	boss_panel.position = Vector2(-190, 24)
+	boss_panel.custom_minimum_size = Vector2(380, 54)
+	boss_panel.visible = false
+	root.add_child(boss_panel)
+	var boss_box := VBoxContainer.new()
+	boss_panel.add_child(boss_box)
+	boss_health_label = Label.new()
+	boss_health_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	boss_box.add_child(boss_health_label)
+	boss_health_bar = ProgressBar.new()
+	boss_health_bar.max_value = 20
+	boss_health_bar.show_percentage = false
+	boss_box.add_child(boss_health_bar)
+
+func show_screen(which: String) -> void:
+	screen = which
+	for child in content.get_children():
+		child.queue_free()
+	panel.visible = which != "game"
+	hud_panel.visible = which == "game"
+	boss_panel.visible = which == "game" and is_instance_valid(boss)
+	preview_frame.visible = which == "character"
+	preview_container.visible = which == "character"
+	hint.visible = true
+	if which != "game":
+		orbiting_camera = false
+	var view_size: Vector2 = get_viewport().get_visible_rect().size
+	var main_panel_size := Vector2(minf(460.0, view_size.x - 64.0), minf(520.0, view_size.y - 108.0))
+	forest_root.visible = false
+	desert_root.visible = false
+	player.visible = false
+	screen_art.visible = false
+	match which:
+		"menu":
+			screen_art.texture = load("res://assets/title_art.svg")
+			screen_art.visible = true
+			configure_panel(Vector2(32, 54), main_panel_size)
+		"character":
+			screen_art.texture = load("res://assets/character_select.svg")
+			screen_art.visible = true
+			configure_panel(Vector2(32, 54), main_panel_size)
+			preview_frame.position = Vector2(view_size.x * 0.57, 48)
+			preview_frame.size = Vector2(view_size.x * 0.40, view_size.y - 96.0)
+			preview_container.position = preview_frame.position
+			preview_container.size = preview_frame.size
+			preview_viewport.size = Vector2i(int(preview_frame.size.x), int(preview_frame.size.y))
+			preview_rotation_slider.position = Vector2(32, preview_frame.size.y - 52)
+			preview_rotation_slider.size = Vector2(preview_frame.size.x - 64, 32)
+			preview_rotation_slider.value = 0
+			update_character_preview()
+		"map":
+			configure_panel(Vector2(view_size.x * 0.48, 34), Vector2(view_size.x * 0.50, minf(600.0, view_size.y - 68.0)))
+			set_map_preview(selected_map)
+		"achievements":
+			screen_art.texture = load("res://assets/title_art.svg")
+			screen_art.visible = true
+			var panel_size := Vector2(minf(495.0, view_size.x * 0.45), minf(490.0, view_size.y - 100.0))
+			configure_panel(Vector2(view_size.x - panel_size.x - 32, 50), panel_size)
+		"game":
+			screen_art.visible = false
+			forest_root.visible = selected_map == "forest"
+			desert_root.visible = selected_map == "desert"
+			player.visible = true
+			set_character_visuals()
+			apply_map_environment()
+			update_camera()
+	match which:
+		"menu":
+			add_title("ЛЕСНАЯ ТЬМА", 35)
+			add_label("АРЕНА НАЧИНАЕТСЯ В ТИШИНЕ", 13, Color("aeb6a7"))
+			add_spacer(30)
+			add_button("Начать игру", func(): show_screen("character"))
+			add_button("Достижения", func(): show_screen("achievements"))
+			add_button("Выход", func(): get_tree().quit())
+			hint.text = ""
+		"character":
+			add_title("ВЫБОР ПЕРСОНАЖА", 23)
+			add_label("Выбери героя. Модель появится справа.", 14, Color("aeb6a7"))
+			add_spacer(12)
+			var zombie_button := add_button("ЗОМБИ     Доступен\nКогтистый боец ближнего боя", func(): select_character("zombie"))
+			zombie_button.custom_minimum_size.y = 70
+			var bat_text := "ЛЕТУЧАЯ МЫШЬ     Открыта\nВыпускает маленьких летучих мышей" if bool(profile["bat_unlocked"]) else "ЛЕТУЧАЯ МЫШЬ     Заблокирована\nНужно 30 побед в Готическом лесу"
+			var bat_button := add_button(bat_text, func(): select_character("bat"))
+			bat_button.custom_minimum_size.y = 70
+			bat_button.disabled = not bool(profile["bat_unlocked"])
+			add_spacer(14)
+			add_button("К выбору карты", func(): show_screen("map"))
+			add_button("Назад", func(): show_screen("menu"))
+			hint.text = "Когти и кисти зомби остаются отдельными заменяемыми деталями."
+		"map":
+			add_title("ВЫБОР КАРТЫ", 25)
+			add_label("Наведи на картинку для предпросмотра", 14, Color("aeb6a7"))
+			add_spacer(12)
+			add_map_cards()
+			add_spacer(12)
+			var map_name := "Готический лес" if selected_map == "forest" else "Песчаные барханы"
+			add_button("Начать: " + map_name, func(): enter_arena())
+			add_button("Назад", func(): show_screen("character"))
+			hint.text = ""
+		"achievements":
+			add_title("ДОСТИЖЕНИЯ", 26)
+			add_spacer(10)
+			add_label("ПЕРВЫЙ ОХОТНИК", 22, Color("d5c293"))
+			add_label("Победи 30 врагов на карте\n«Готический лес».", 16, Color("c0c5ba"))
+			add_spacer(8)
+			add_label("Победы: %d / 30" % mini(int(profile["forest_kills"]), 30), 18, Color("d7dfca"))
+			if bool(profile["bat_unlocked"]):
+				add_label("Награда принята: Летучая мышь доступна", 14, Color("a9d894"))
+			elif bool(profile["bat_achievement_ready"]):
+				add_button("Принять награду: Летучая мышь", func(): claim_bat_achievement())
+			else:
+				var locked := add_button("Награда: Летучая мышь", func(): pass)
+				locked.disabled = true
+			add_spacer(8)
+			add_button("Назад", func(): show_screen("menu"))
+			hint.text = "Награда откроется после 30 побед и принятия здесь."
+		"game":
+			var attack_hint := "Мышь выпускает снаряды при приближении врага" if selected_character == "bat" else "Зомби автоматически бьёт врага когтями вблизи"
+			hint.text = "WASD / стрелки — движение     ПКМ + тяни мышь — камера     " + attack_hint + "     Esc — меню"
+		"victory":
+			configure_panel(Vector2(32, 54), main_panel_size)
+			add_title("ВЫ ПРОШЛИ УРОВЕНЬ", 30)
+			add_label("Королевский вепрь повержен.", 17, Color("d5c293"))
+			hint.text = ""
+		"defeat":
+			configure_panel(Vector2(32, 54), main_panel_size)
+			add_title("ГЕРОЙ ПАЛ", 30)
+			add_label("Попробуй пройти арену ещё раз.", 16, Color("c4c9bd"))
+			add_spacer(10)
+			add_button("В главное меню", func(): show_screen("menu"))
+			hint.text = ""
+
+func configure_panel(at: Vector2, dimensions: Vector2) -> void:
+	panel.position = at
+	panel.size = dimensions
+	panel.custom_minimum_size = dimensions
+
+func _on_preview_rotation_changed(value: float) -> void:
+	if screen == "character" and is_instance_valid(preview_model):
+		preview_model.rotation.y = deg_to_rad(value)
+
+func add_map_cards() -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	content.add_child(row)
+	add_map_card(row, "forest", "ГОТИЧЕСКИЙ ЛЕС", "res://assets/forest_preview.svg")
+	add_map_card(row, "desert", "ПЕСЧАНЫЕ БАРХАНЫ", "res://assets/desert_preview.svg")
+
+func add_map_card(row: HBoxContainer, map_id: String, title: String, image_path: String) -> void:
+	var card := VBoxContainer.new()
+	card.add_theme_constant_override("separation", 6)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(card)
+	var image := TextureButton.new()
+	image.texture_normal = load(image_path)
+	image.ignore_texture_size = true
+	image.stretch_mode = TextureButton.STRETCH_SCALE
+	image.custom_minimum_size = Vector2(240, 145)
+	image.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	image.mouse_entered.connect(func(): set_map_preview(map_id))
+	image.pressed.connect(func(): choose_map(map_id))
+	card.add_child(image)
+	var label := Label.new()
+	label.text = title
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", 13)
+	label.add_theme_color_override("font_color", Color("e4e6d9"))
+	card.add_child(label)
+
+func set_map_preview(map_id: String) -> void:
+	if screen != "map":
+		return
+	screen_art.texture = load("res://assets/forest_preview.svg" if map_id == "forest" else "res://assets/desert_preview.svg")
+	screen_art.visible = true
+
+func choose_map(map_id: String) -> void:
+	selected_map = map_id
+	set_map_preview(map_id)
+	show_screen("map")
+
+func select_character(character_id: String) -> void:
+	if character_id == "bat" and not bool(profile["bat_unlocked"]):
+		return
+	selected_character = character_id
+	set_character_visuals()
+	show_screen("character")
+
+func apply_map_environment() -> void:
+	if selected_map == "desert":
+		sky_material.sky_top_color = Color("5b7584")
+		sky_material.sky_horizon_color = Color("d6a56b")
+		sky_material.ground_bottom_color = Color("9d754a")
+		sky_material.ground_horizon_color = Color("d6a56b")
+		environment.ambient_light_color = Color("d3ad79")
+		environment.fog_light_color = Color("c89d68")
+		environment.fog_density = 0.025
+	else:
+		sky_material.sky_top_color = Color("111b24")
+		sky_material.sky_horizon_color = Color("283129")
+		sky_material.ground_bottom_color = Color("111714")
+		sky_material.ground_horizon_color = Color("283129")
+		environment.ambient_light_color = Color("78877b")
+		environment.fog_light_color = Color("303b35")
+		environment.fog_density = 0.012
+
+func load_profile() -> void:
+	if not FileAccess.file_exists("user://forest_profile.json"):
+		return
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string("user://forest_profile.json"))
+	if parsed is Dictionary:
+		profile["forest_kills"] = int(parsed.get("forest_kills", 0))
+		profile["bat_achievement_ready"] = bool(parsed.get("bat_achievement_ready", false))
+		profile["bat_unlocked"] = bool(parsed.get("bat_unlocked", false))
+
+func save_profile() -> void:
+	var file := FileAccess.open("user://forest_profile.json", FileAccess.WRITE)
+	if file != null:
+		file.store_string(JSON.stringify(profile))
+
+func register_enemy_defeated(map_id: String) -> void:
+	if map_id != "forest" or bool(profile["bat_unlocked"]):
+		return
+	profile["forest_kills"] = int(profile["forest_kills"]) + 1
+	if int(profile["forest_kills"]) >= 30:
+		profile["bat_achievement_ready"] = true
+	save_profile()
+
+func claim_bat_achievement() -> void:
+	if not bool(profile["bat_achievement_ready"]):
+		return
+	profile["bat_unlocked"] = true
+	save_profile()
+	show_screen("achievements")
+
+func enter_arena() -> void:
+	for enemy in get_tree().get_nodes_in_group("enemies"):
+		if is_instance_valid(enemy): enemy.queue_free()
+	for shot in bat_projectiles:
+		if is_instance_valid(shot.node): shot.node.queue_free()
+	bat_projectiles.clear()
+	boss = null
+	player_max_health = 8 if selected_character == "bat" else 10
+	player_health = player_max_health
+	current_round = 1
+	round_spawned = 0
+	round_kills = 0
+	round_elapsed = 0.0
+	round_spawn_clock = 1.0
+	player.position = Vector3.ZERO
+	player.rotation.y = 0.0
+	camera_yaw = 0.0
+	camera_pitch = deg_to_rad(32.0)
+	show_screen("game")
+
+func add_title(text: String, size: int) -> void:
+	var label := Label.new()
+	label.text = text
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", size)
+	label.add_theme_color_override("font_color", Color("e4e6d9"))
+	content.add_child(label)
+
+func add_label(text: String, size: int, color: Color) -> void:
+	var label := Label.new()
+	label.text = text
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", size)
+	label.add_theme_color_override("font_color", color)
+	content.add_child(label)
+
+func add_spacer(height: float) -> void:
+	var spacer := Control.new()
+	spacer.custom_minimum_size.y = height
+	content.add_child(spacer)
+
+func add_button(text: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.custom_minimum_size = Vector2(0, 44)
+	button.focus_mode = Control.FOCUS_NONE
+	button.add_theme_font_size_override("font_size", 17)
+	button.add_theme_color_override("font_color", Color("edf0e3"))
+	button.add_theme_stylebox_override("normal", button_style(Color("29362f")))
+	button.add_theme_stylebox_override("hover", button_style(Color("3b4b3e")))
+	button.add_theme_stylebox_override("pressed", button_style(Color("566347")))
+	button.pressed.connect(action)
+	content.add_child(button)
+	return button
+
+func button_style(color: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.border_color = Color("596b58")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(2)
+	return style
+
+func _physics_process(delta: float) -> void:
+	if screen != "game":
+		return
+	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var move := Basis(Vector3.UP, camera_yaw) * Vector3(input.x, 0, input.y)
+	player.velocity = move * WALK_SPEED
+	player.move_and_slide()
+	if move.length() > 0.05 and not attack_busy:
+		var target_rotation := atan2(-move.x, -move.z)
+		player.rotation.y = lerp_angle(player.rotation.y, target_rotation, TURN_SPEED * delta)
+	if not attack_busy:
+		var nearby := find_enemy_nearby()
+		if nearby != null:
+			begin_attack(nearby)
+	update_camera()
+	update_bat_projectiles(delta)
+	update_waves(delta)
+	update_peasants(delta)
+	update_boss(delta)
+	update_hud()
+
+func find_enemy_nearby() -> Node3D:
+	var nearest: Node3D
+	var nearest_distance := AUTO_ATTACK_RANGE
+	for candidate in get_tree().get_nodes_in_group("enemies"):
+		if not (candidate is Node3D) or not is_instance_valid(candidate):
+			continue
+		var distance := player.global_position.distance_to(candidate.global_position)
+		if distance <= nearest_distance:
+			nearest_distance = distance
+			nearest = candidate
+	return nearest
+
+func update_camera() -> void:
+	if screen == "character":
+		var focus := player.global_position + Vector3(4.3, 1.0, 0)
+		camera.global_position = focus + Vector3(0, 2.45, -6.7)
+		camera.look_at(focus, Vector3.UP)
+	else:
+		var distance := 12.8
+		var ring := cos(camera_pitch) * distance
+		var offset := Vector3(sin(camera_yaw) * ring, sin(camera_pitch) * distance, cos(camera_yaw) * ring)
+		camera.global_position = player.global_position + offset
+		camera.look_at(player.global_position + Vector3(0, 1.0, 0), Vector3.UP)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if screen != "game":
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		orbiting_camera = event.pressed
+		return
+	if event is InputEventMouseMotion and orbiting_camera:
+		camera_yaw -= event.relative.x * 0.006
+		camera_pitch = clampf(camera_pitch + event.relative.y * 0.005, deg_to_rad(12.0), deg_to_rad(68.0))
+		update_camera()
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE:
+			show_screen("menu")
+
+func begin_attack(target: Node3D) -> void:
+	if attack_busy or screen != "game":
+		return
+	attack_busy = true
+	attack_target = target
+	var facing := target.global_position - player.global_position
+	if facing.length_squared() > 0.001:
+		player.rotation.y = atan2(-facing.x, -facing.z)
+	if selected_character == "bat":
+		await perform_bat_flap()
+		await get_tree().create_timer(0.35).timeout
+		attack_busy = false
+		return
+	var current := attack_index
+	attack_index = 1 - attack_index
+	await perform_swipe(current)
+	await get_tree().create_timer(SWIPE_GAP).timeout
+	await perform_swipe(1 - current)
+	await get_tree().create_timer(maxf(0.0, SWIPE_COOLDOWN - SWIPE_GAP)).timeout
+	attack_busy = false
+
+func perform_swipe(which: int) -> void:
+	if screen != "game":
+		return
+	swing_serial += 1
+	var serial := swing_serial
+	var arm: Node3D = left_arm if which == 0 else right_arm
+	var claw: Area3D = left_claw if which == 0 else right_claw
+	var start := arm.rotation
+	# Each shoulder lifts into a forward arc, then sweeps across the chest.
+	var outward := 1.0 if which == 0 else -1.0
+	var tween := create_tween()
+	tween.set_trans(Tween.TRANS_CUBIC)
+	tween.set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(arm, "rotation", start + Vector3(-0.25, outward * 0.72, -outward * 0.52), 0.22)
+	tween.tween_callback(func(): activate_claw(claw, serial))
+	tween.tween_property(arm, "rotation", start + Vector3(1.34, outward * 0.34, -outward * 0.50), 0.40)
+	tween.tween_callback(func(): deactivate_claw(claw))
+	tween.tween_property(arm, "rotation", start + Vector3(1.08, outward * 0.22, -outward * 0.28), 0.16)
+	tween.set_ease(Tween.EASE_OUT)
+	tween.tween_property(arm, "rotation", start, 0.22)
+	await tween.finished
+
+func perform_bat_flap() -> void:
+	var flap := create_tween()
+	flap.set_trans(Tween.TRANS_CUBIC)
+	flap.set_ease(Tween.EASE_IN_OUT)
+	flap.tween_property(bat_left_wing, "rotation:z", -0.82, 0.16)
+	flap.parallel().tween_property(bat_right_wing, "rotation:z", 0.82, 0.16)
+	flap.tween_callback(launch_small_bat)
+	flap.tween_property(bat_left_wing, "rotation:z", 0.48, 0.19)
+	flap.parallel().tween_property(bat_right_wing, "rotation:z", -0.48, 0.19)
+	flap.tween_property(bat_left_wing, "rotation:z", 0.0, 0.18)
+	flap.parallel().tween_property(bat_right_wing, "rotation:z", 0.0, 0.18)
+	await flap.finished
+
+func launch_small_bat() -> void:
+	var direction := -player.global_transform.basis.z.normalized()
+	var projectile := Node3D.new()
+	projectile.name = "SmallBatProjectile"
+	projectile.global_position = player.global_position + Vector3(0, 1.1, 0) + direction * 0.9
+	projectile.look_at(projectile.global_position + direction, Vector3.UP)
+	var fur := material(Color("252234"), 0.85)
+	add_ball(projectile, Vector3.ZERO, Vector3(0.22, 0.16, 0.22), fur)
+	add_ball(projectile, Vector3(0, 0.12, -0.12), Vector3(0.14, 0.12, 0.13), fur)
+	make_bat_wing(projectile, true, material(Color("51415b"), 0.9)).scale = Vector3.ONE * 0.32
+	make_bat_wing(projectile, false, material(Color("51415b"), 0.9)).scale = Vector3.ONE * 0.32
+	var hitbox := Area3D.new()
+	hitbox.name = "ProjectileHitbox"
+	hitbox.collision_layer = 0
+	hitbox.collision_mask = 3
+	var shape_node := CollisionShape3D.new()
+	var shape := SphereShape3D.new()
+	shape.radius = 0.28
+	shape_node.shape = shape
+	hitbox.add_child(shape_node)
+	projectile.add_child(hitbox)
+	add_child(projectile)
+	hitbox.body_entered.connect(_on_projectile_body_entered.bind(projectile))
+	hitbox.area_entered.connect(_on_projectile_area_entered.bind(projectile))
+	bat_projectiles.append({"node": projectile, "direction": direction, "life": 1.45, "hits": []})
+
+func update_bat_projectiles(delta: float) -> void:
+	for i in range(bat_projectiles.size() - 1, -1, -1):
+		var shot: Dictionary = bat_projectiles[i]
+		var projectile: Node3D = shot.node
+		if not is_instance_valid(projectile):
+			bat_projectiles.remove_at(i)
+			continue
+		projectile.global_position += shot.direction * 16.0 * delta
+		shot.life -= delta
+		if shot.life <= 0.0:
+			projectile.queue_free()
+			bat_projectiles.remove_at(i)
+		else:
+			bat_projectiles[i] = shot
+
+func _on_projectile_body_entered(body: Node3D, projectile: Node3D) -> void:
+	projectile_hit(body, projectile)
+
+func _on_projectile_area_entered(area: Area3D, projectile: Node3D) -> void:
+	projectile_hit(area, projectile)
+
+func projectile_hit(target: Node, projectile: Node3D) -> void:
+	if not target.is_in_group("enemies"):
+		return
+	for i in range(bat_projectiles.size()):
+		var shot: Dictionary = bat_projectiles[i]
+		if shot.node != projectile: continue
+		var hits: Array = shot.hits
+		if target.get_instance_id() in hits: return
+		hits.append(target.get_instance_id())
+		shot.hits = hits
+		bat_projectiles[i] = shot
+		damage_enemy(target, 1)
+		return
+
+func activate_claw(claw: Area3D, serial: int) -> void:
+	if screen == "game" and serial == swing_serial:
+		claw.monitoring = true
+		# Monitoring starts on the active swipe only; overlaps are physical contacts.
+		for area in claw.get_overlapping_areas():
+			hit_enemy(area, claw, serial)
+		for body in claw.get_overlapping_bodies():
+			hit_enemy(body, claw, serial)
+
+func deactivate_claw(claw: Area3D) -> void:
+	claw.monitoring = false
+
+func _on_claw_area_entered(area: Area3D, claw: Area3D) -> void:
+	if claw.monitoring:
+		hit_enemy(area, claw, swing_serial)
+
+func _on_claw_body_entered(body: Node3D, claw: Area3D) -> void:
+	if claw.monitoring:
+		hit_enemy(body, claw, swing_serial)
+
+func hit_enemy(target: Node, claw: Area3D, serial: int) -> void:
+	if not target.is_in_group("enemies"):
+		return
+	var hit_key := "claw_hit_%d_%d" % [serial, get_instance_id()]
+	if target.has_meta(hit_key):
+		return
+	target.set_meta(hit_key, true)
+	damage_enemy(target, 1)
+
+func update_hud() -> void:
+	if screen != "game": return
+	health_label.text = "Здоровье: %d / %d" % [player_health, player_max_health]
+	health_bar.max_value = player_max_health
+	health_bar.value = player_health
+	if current_round <= 3:
+		var quota: int = [0, 10, 2, 30][current_round]
+		var clock_text := ""
+		if current_round == 1:
+			if round_elapsed < 60.0:
+				var remaining := int(ceil(60.0 - round_elapsed))
+				clock_text = " · %02d:%02d" % [remaining / 60, remaining % 60]
+			else:
+				var overtime := round_elapsed - 60.0
+				clock_text = " · ПЕРЕРАБОТКА +%dс · x%.1f" % [int(overtime), 1.0 + overtime * 0.10]
+		round_label.text = "Раунд %d · %d / %d%s" % [current_round, round_kills, quota, clock_text]
+	else:
+		round_label.text = "Босс-волна"
+	boss_panel.visible = is_instance_valid(boss)
+	if is_instance_valid(boss):
+		boss_health_label.text = "КОРОЛЕВСКИЙ ВЕПРЬ · %d / 20" % boss_health
+		boss_health_bar.value = boss_health
+
+func update_waves(delta: float) -> void:
+	if current_round < 1 or current_round > 3 or is_instance_valid(boss): return
+	var quotas := [0, 10, 2, 30]
+	var durations := [0.0, 60.0, 0.0, 0.0]
+	var quota: int = quotas[current_round]
+	if current_round == 1: round_elapsed += delta
+	round_spawn_clock -= delta
+	if round_spawned < quota and round_spawn_clock <= 0.0:
+		spawn_peasant()
+		round_spawned += 1
+		if current_round == 1:
+			round_spawn_clock = round_rng.randf_range(4.5, 6.0)
+		elif current_round == 2:
+			round_spawn_clock = round_rng.randf_range(3.0, 5.0)
+		else:
+			round_spawn_clock = round_rng.randf_range(1.2, 2.0)
+	if round_kills >= quota and round_spawned >= quota and (durations[current_round] <= 0.0 or round_elapsed >= durations[current_round]):
+		current_round += 1
+		round_spawned = 0
+		round_kills = 0
+		round_elapsed = 0.0
+		round_spawn_clock = 1.0
+		if current_round == 4: spawn_boss()
+
+func spawn_edge_position(min_distance: float) -> Vector3:
+	var player_dir := Vector2(player.global_position.x, player.global_position.z)
+	if player_dir.length() < 0.1: player_dir = Vector2.RIGHT
+	player_dir = player_dir.normalized()
+	for attempt in range(32):
+		var angle := atan2(player_dir.y, player_dir.x) + PI + round_rng.randf_range(-0.75, 0.75)
+		var radius := round_rng.randf_range(22.0, 24.0) if selected_map == "forest" else round_rng.randf_range(25.0, 29.0)
+		var point := Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
+		if point.distance_to(player.global_position) >= min_distance:
+			return point
+	return Vector3(-player_dir.x * 23.0, 0, -player_dir.y * 23.0) if selected_map == "forest" else Vector3(-player_dir.x * 27.0, 0, -player_dir.y * 27.0)
+
+func spawn_peasant() -> void:
+	var enemy := CharacterBody3D.new()
+	enemy.name = "PitchforkPeasant"
+	enemy.add_to_group("enemies")
+	enemy.add_to_group("peasants")
+	enemy.set_meta("health", 2)
+	enemy.set_meta("attack_clock", round_rng.randf_range(0.2, 0.8))
+	var body_shape := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.38
+	capsule.height = 1.75
+	body_shape.shape = capsule
+	body_shape.position.y = 0.88
+	enemy.add_child(body_shape)
+	var shirt := material(Color("79543a"))
+	var pants := material(Color("40322b"))
+	var skin := material(Color("bf8d62"))
+	var straw := material(Color("c7a350"))
+	add_capsule(enemy, Vector3(0, 1.0, 0), 0.36, 0.92, shirt)
+	add_ball(enemy, Vector3(0, 1.72, 0), Vector3(0.32, 0.33, 0.30), skin)
+	add_ball(enemy, Vector3(0, 2.04, 0), Vector3(0.48, 0.10, 0.42), straw)
+	add_ball(enemy, Vector3(0, 2.16, 0), Vector3(0.31, 0.16, 0.29), straw)
+	add_capsule(enemy, Vector3(-0.19, 0.39, 0), 0.13, 0.68, pants)
+	add_capsule(enemy, Vector3(0.19, 0.39, 0), 0.13, 0.68, pants)
+	add_capsule(enemy, Vector3(0.52, 1.18, 0), 0.10, 0.68, shirt)
+	var fork := MeshInstance3D.new()
+	var pole := CylinderMesh.new()
+	pole.top_radius = 0.035
+	pole.bottom_radius = 0.055
+	pole.height = 1.45
+	fork.mesh = pole
+	fork.material_override = material(Color("68452b"))
+	fork.position = Vector3(0.63, 1.18, -0.02)
+	fork.rotation.z = deg_to_rad(-22)
+	enemy.add_child(fork)
+	for tine in range(3):
+		var point := MeshInstance3D.new()
+		var tine_mesh := CylinderMesh.new()
+		tine_mesh.top_radius = 0.012
+		tine_mesh.bottom_radius = 0.026
+		tine_mesh.height = 0.44
+		point.mesh = tine_mesh
+		point.material_override = material(Color("aaa28a"))
+		point.position = Vector3(0.76 + float(tine - 1) * 0.14, 1.87, -0.02)
+		point.rotation.z = deg_to_rad(-8)
+		enemy.add_child(point)
+	enemy.position = spawn_edge_position(18.0)
+	add_child(enemy)
+
+func update_peasants(delta: float) -> void:
+	if screen != "game": return
+	for enemy in get_tree().get_nodes_in_group("peasants"):
+		if not is_instance_valid(enemy): continue
+		var toward: Vector3 = player.global_position - enemy.global_position
+		toward.y = 0
+		var distance: float = toward.length()
+		if distance > 0.001:
+			enemy.rotation.y = atan2(-toward.x, -toward.z)
+		if distance > 1.4:
+			var overtime_speedup := 1.0 + maxf(0.0, round_elapsed - 60.0) * 0.10 if current_round == 1 else 1.0
+			enemy.velocity = toward.normalized() * 2.25 * overtime_speedup
+		else:
+			enemy.velocity = Vector3.ZERO
+			var attack_clock := float(enemy.get_meta("attack_clock")) - delta
+			if attack_clock <= 0.0:
+				player_health -= 1
+				attack_clock = 1.25
+				enemy.set_meta("attack_clock", attack_clock)
+			else: enemy.set_meta("attack_clock", attack_clock)
+		enemy.move_and_slide()
+	if player_health <= 0: finish_run(false)
+
+func damage_enemy(target: Node, amount: int) -> void:
+	if not is_instance_valid(target): return
+	if target.is_in_group("boss"):
+		boss_health = maxi(0, boss_health - amount)
+		if boss_health <= 0: finish_run(true)
+		return
+	var hp := int(target.get_meta("health", 2)) - amount
+	target.set_meta("health", hp)
+	if hp <= 0:
+		round_kills += 1
+		register_enemy_defeated(selected_map)
+		target.remove_from_group("peasants")
+		target.remove_from_group("enemies")
+		target.queue_free()
+
+func spawn_boss() -> void:
+	var pig := CharacterBody3D.new()
+	pig.name = "CrownedBoarBoss"
+	pig.add_to_group("enemies")
+	pig.add_to_group("boss")
+	var shape_node := CollisionShape3D.new()
+	var shape := CapsuleShape3D.new()
+	shape.radius = 1.15
+	shape.height = 2.5
+	shape_node.shape = shape
+	shape_node.position.y = 1.25
+	pig.add_child(shape_node)
+	var hide := material(Color("714335"))
+	var pink := material(Color("b9786a"))
+	var gold := material(Color("d9ac42"), 0.38)
+	add_ball(pig, Vector3(0, 1.35, 0), Vector3(1.35, 0.95, 1.75), hide)
+	add_ball(pig, Vector3(0, 1.65, -1.35), Vector3(0.90, 0.78, 0.80), hide)
+	add_ball(pig, Vector3(0, 1.45, -2.02), Vector3(0.48, 0.34, 0.34), pink)
+	for side in [-1.0, 1.0]:
+		add_ball(pig, Vector3(side * 0.59, 2.25, -1.4), Vector3(0.25, 0.48, 0.18), hide).rotation.z = side * -0.5
+		add_ball(pig, Vector3(side * 0.35, 1.92, -1.97), Vector3(0.10, 0.10, 0.07), material(Color("211a16")))
+		add_capsule(pig, Vector3(side * 0.76, 0.50, -0.60), 0.24, 0.75, hide)
+		var tusk := MeshInstance3D.new()
+		var horn := CylinderMesh.new()
+		horn.top_radius = 0.015
+		horn.bottom_radius = 0.12
+		horn.height = 0.42
+		tusk.mesh = horn
+		tusk.material_override = material(Color("e7d8b5"))
+		tusk.position = Vector3(side * 0.40, 1.28, -2.10)
+		tusk.rotation.z = side * -0.5
+		pig.add_child(tusk)
+	for i in range(5):
+		var spike := MeshInstance3D.new()
+		var crown_point := CylinderMesh.new()
+		crown_point.top_radius = 0.01
+		crown_point.bottom_radius = 0.13
+		crown_point.height = 0.40
+		spike.mesh = crown_point
+		spike.material_override = gold
+		spike.position = Vector3((float(i) - 2.0) * 0.25, 2.68, -1.38)
+		pig.add_child(spike)
+	add_ball(pig, Vector3(0, 2.48, -1.38), Vector3(0.72, 0.11, 0.52), gold)
+	pig.position = spawn_edge_position(20.0)
+	add_child(pig)
+	boss = pig
+	boss_health = 20
+	boss_state = "approach"
+	boss_state_timer = 2.0
+	boss_ability_index = 0
+
+func update_boss(delta: float) -> void:
+	if not is_instance_valid(boss) or screen != "game": return
+	var toward: Vector3 = player.global_position - boss.global_position
+	toward.y = 0
+	var distance: float = toward.length()
+	if toward.length() > 0.001: boss.rotation.y = atan2(-toward.x, -toward.z)
+	boss_contact_cooldown = maxf(0.0, boss_contact_cooldown - delta)
+	boss_state_timer -= delta
+	if boss_state == "approach":
+		boss.velocity = toward.normalized() * 2.0 if distance > 2.3 else Vector3.ZERO
+		if distance <= 2.3 and boss_contact_cooldown <= 0.0:
+			player_health -= 2
+			boss_contact_cooldown = 1.2
+		if boss_state_timer <= 0.0:
+			boss_ability_index += 1
+			if boss_ability_index % 2 == 1:
+				boss_state = "charge_windup"
+				boss_state_timer = 0.8
+				boss_charge_direction = toward.normalized()
+				boss_charge_hit = false
+			else:
+				boss_state = "leap_windup"
+				boss_state_timer = 0.75
+				boss_jump_start = boss.global_position
+				boss_jump_target = player.global_position
+				boss_jump_elapsed = 0.0
+	elif boss_state == "charge_windup":
+		boss.velocity = Vector3.ZERO
+		if boss_state_timer <= 0.0:
+			boss_state = "charge"
+			boss_state_timer = 0.9
+	elif boss_state == "charge":
+		boss.velocity = boss_charge_direction * 9.0
+		if not boss_charge_hit and boss.global_position.distance_to(player.global_position) < 2.0:
+			player_health -= 3
+			boss_charge_hit = true
+		if boss_state_timer <= 0.0:
+			boss_state = "approach"
+			boss_state_timer = 1.6
+	elif boss_state == "leap_windup":
+		boss.velocity = Vector3.ZERO
+		if boss_state_timer <= 0.0:
+			boss_state = "leap"
+			boss_state_timer = 0.55
+	elif boss_state == "leap":
+		boss_jump_elapsed += delta
+		var t := clampf(boss_jump_elapsed / 0.55, 0.0, 1.0)
+		boss.global_position = boss_jump_start.lerp(boss_jump_target, t) + Vector3.UP * sin(t * PI) * 3.2
+		if t >= 1.0:
+			if boss.global_position.distance_to(player.global_position) < 3.0: player_health -= 3
+			boss_state = "approach"
+			boss_state_timer = 1.6
+			boss.global_position.y = 0.0
+	if boss_state != "leap": boss.move_and_slide()
+	if player_health <= 0: finish_run(false)
+
+func finish_run(won: bool) -> void:
+	if screen != "game": return
+	if won:
+		current_round = 0
+		show_screen("victory")
+		await get_tree().create_timer(2.8).timeout
+		show_screen("menu")
+	else:
+		show_screen("defeat")

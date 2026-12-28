@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#172126"/><stop offset="1" stop-color="#526153"/></linearGradient>
+    <radialGradient id="moon"><stop stop-color="#ddd6b0" stop-opacity=".42"/><stop offset="1" stop-color="#ddd6b0" stop-opacity="0"/></radialGradient>
+    <linearGradient id="mist" x2="0" y2="1"><stop stop-color="#9ba58c" stop-opacity=".02"/><stop offset="1" stop-color="#a9af96" stop-opacity=".18"/></linearGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#sky)"/>
+  <circle cx="930" cy="195" r="250" fill="url(#moon)"/>
+  <circle cx="930" cy="195" r="61" fill="#d5d0ae" opacity=".55"/>
+  <path d="M0 400 180 265 260 400 390 218 510 405 650 280 780 414 950 244 1100 405 1190 295 1280 404V720H0Z" fill="#27342f"/>
+  <path d="M0 505Q200 430 405 506T820 500T1280 475V720H0Z" fill="#18231f"/>
+  <g fill="#111a18" opacity=".92">
+    <path d="M75 515 120 265 165 515ZM200 520 254 310 305 520ZM965 530 1015 285 1068 530ZM1090 520 1145 235 1202 520ZM20 520 49 352 82 520ZM1210 520 1244 335 1280 520Z"/>
+  </g>
+  <g fill="#34443b" opacity=".72">
+    <path d="M91 388 120 265 147 390ZM224 414 254 310 285 418ZM985 402 1015 285 1047 406ZM1110 395 1145 235 1178 397Z"/>
+  </g>
+  <rect y="500" width="1280" height="220" fill="url(#mist)"/>
+  <path d="M0 575Q220 525 420 590T840 585T1280 550V720H0Z" fill="#151d1a" opacity=".62"/>
+</svg>
