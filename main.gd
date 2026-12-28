@@ -89,6 +89,10 @@ var developer_character := "zombie"
 var invulnerable := false
 var run_meta_xp_earned := 0
 var stone_projectiles: Array[Dictionary] = []
+var hostile_projectiles: Array[Dictionary] = []
+var fire_tornadoes: Array[Area3D] = []
+var poison_ticks_remaining := 0
+var poison_tick_clock := 0.0
 var current_round := 0
 var round_spawned := 0
 var round_kills := 0
@@ -100,6 +104,7 @@ var round_rng := RandomNumberGenerator.new()
 var boss: CharacterBody3D
 var boss_health := 20
 var boss_max_health := 20
+var boss_title := "КОРОЛЕВСКИЙ ВЕПРЬ"
 var boss_state := ""
 var boss_state_timer := 0.0
 var boss_contact_cooldown := 0.0
@@ -217,7 +222,7 @@ func make_world() -> void:
 	desert_root = Node3D.new()
 	desert_root.name = "Map_Desert"
 	add_child(desert_root)
-	make_ground(desert_root, Color("b28a52"), 110.0)
+	make_ground(desert_root, Color("b28a52"), 56.0)
 	make_desert(desert_root)
 	desert_root.visible = false
 
@@ -239,77 +244,94 @@ func make_ground(parent: Node3D, color: Color, visual_radius := 56.0) -> void:
 	ground.add_child(floor_mesh)
 	var floor_shape := CollisionShape3D.new()
 	var disc_shape := CylinderShape3D.new()
-	disc_shape.radius = 56.0
+	disc_shape.radius = visual_radius
 	disc_shape.height = 0.45
 	floor_shape.shape = disc_shape
 	floor_shape.position.y = -0.20
 	ground.add_child(floor_shape)
 	parent.add_child(ground)
 
+func set_map_collisions_enabled(map_root: Node3D, enabled: bool) -> void:
+	if not is_instance_valid(map_root): return
+	for collision_shape in map_root.find_children("*", "CollisionShape3D", true, false):
+		collision_shape.set_deferred("disabled", not enabled)
+
 func make_desert(parent: Node3D) -> void:
-	var sand := material(Color("b98c52"), 1.0)
-	var sand_lit := material(Color("cda267"), 1.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7341
-	# Broad low dunes roll out from beyond the open starting basin.
-	for i in range(28):
-		var angle := TAU * float(i) / 28.0 + rng.randf_range(-0.035, 0.035)
-		var radius := 43.0 + rng.randf_range(-0.8, 0.8)
-		var dune := MeshInstance3D.new()
-		var mound := SphereMesh.new()
-		mound.radius = 1.0
-		mound.height = 1.4
-		dune.mesh = mound
-		dune.material_override = sand_lit if i % 3 == 0 else sand
-		var width := rng.randf_range(16.0, 20.0)
-		var length := rng.randf_range(20.0, 26.0)
-		var rise := rng.randf_range(8.0, 11.0)
-		dune.scale = Vector3(width, rise, length)
-		dune.position = Vector3(cos(angle) * radius, -0.35, sin(angle) * radius)
-		dune.rotation.y = angle
-		parent.add_child(dune)
-		var dune_blocker := StaticBody3D.new()
-		dune_blocker.name = "DuneBoundary"
-		dune_blocker.position = dune.position
-		dune_blocker.rotation.y = dune.rotation.y
-		var dune_shape_node := CollisionShape3D.new()
-		var dune_shape := SphereShape3D.new()
-		dune_shape.radius = 1.0
-		dune_shape_node.shape = dune_shape
-		dune_shape_node.position.y = 0.65
-		dune_shape_node.scale = Vector3(width * 0.72, rise * 0.70, length * 0.72)
-		dune_blocker.add_child(dune_shape_node)
-		parent.add_child(dune_blocker)
-	# More distant ridgelines keep the view full beyond the blocking dune ring.
-	for i in range(72):
+	var sandstone := material(Color("a98150"), 0.96)
+	var light_sandstone := material(Color("c09a64"), 0.96)
+	var dark_stone := material(Color("54443a"), 0.98)
+	var cactus_green := material(Color("526344"), 0.95)
+	var dry_plant := material(Color("8e7147"), 1.0)
+	var crystal := material(Color("d89039"), 0.35, true)
+	# Ruined boundary pillars replace the dune wall. Ring radius matches the forest edge.
+	for i in range(160):
+		var angle := TAU * float(i) / 160.0 + rng.randf_range(-0.006, 0.006)
+		var radius := rng.randf_range(50.0, 51.0)
+		var marker := StaticBody3D.new()
+		marker.name = "DesertBoundaryPillar"
+		marker.position = Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
+		marker.rotation.y = angle + PI * 0.5
+		var pillar_height := rng.randf_range(2.5, 3.8)
+		var pillar_width := rng.randf_range(1.8, 2.05)
+		var pillar_depth := 0.95
+		var marker_shape_node := CollisionShape3D.new()
+		var marker_shape := BoxShape3D.new()
+		marker_shape.size = Vector3(pillar_width, pillar_height, pillar_depth)
+		marker_shape_node.shape = marker_shape
+		marker_shape_node.position.y = pillar_height * 0.5
+		marker.add_child(marker_shape_node)
+		add_box(marker, Vector3(0, pillar_height * 0.5, 0), Vector3(pillar_width, pillar_height, pillar_depth), sandstone if i % 3 else light_sandstone)
+		add_box(marker, Vector3(0, pillar_height * 0.72, -0.44), Vector3(0.13, 0.52, 0.05), crystal)
+		add_box(marker, Vector3(0, pillar_height * 0.72, -0.44), Vector3(0.34, 0.11, 0.05), crystal)
+		parent.add_child(marker)
+	# Small stones and scrub sit inside the arena; keep the starting basin clear.
+	for i in range(100):
 		var angle := rng.randf_range(0.0, TAU)
-		var radius := rng.randf_range(50.0, 101.0)
-		var distant_dune := MeshInstance3D.new()
-		var dune_mesh := SphereMesh.new()
-		dune_mesh.radius = 1.0
-		dune_mesh.height = 1.4
-		distant_dune.mesh = dune_mesh
-		distant_dune.material_override = sand_lit if i % 4 == 0 else sand
-		var distant_width := rng.randf_range(8.0, 17.0)
-		var distant_rise := rng.randf_range(4.0, 8.0)
-		var distant_length := rng.randf_range(16.0, 30.0)
-		distant_dune.scale = Vector3(distant_width, distant_rise, distant_length)
-		distant_dune.position = Vector3(cos(angle) * radius, -0.4, sin(angle) * radius)
-		distant_dune.rotation.y = rng.randf_range(0.0, TAU)
-		parent.add_child(distant_dune)
-	# A few bleached stones give the dunes scale without cluttering the play area.
-	for i in range(48):
-		var angle := rng.randf_range(0.0, TAU)
-		var radius := rng.randf_range(47.0, 103.0)
-		var rock := MeshInstance3D.new()
+		var radius := rng.randf_range(7.0, 42.0)
+		var rock := Node3D.new()
+		rock.name = "DesertRock"
+		rock.position = Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
+		rock.rotation.y = rng.randf_range(0.0, TAU)
+		var rock_radius := rng.randf_range(0.16, 0.38)
 		var rock_mesh := SphereMesh.new()
-		rock_mesh.radius = rng.randf_range(0.4, 0.9)
-		rock_mesh.height = rock_mesh.radius * 1.1
-		rock.mesh = rock_mesh
-		rock.material_override = material(Color("89734f"), 1.0)
-		rock.scale = Vector3(1.4, 0.7, 1.0)
-		rock.position = Vector3(cos(angle) * radius, 0.02, sin(angle) * radius)
+		rock_mesh.radius = 1.0
+		rock_mesh.height = 2.0
+		var rock_visual := MeshInstance3D.new()
+		rock_visual.mesh = rock_mesh
+		rock_visual.material_override = dark_stone if i % 4 == 0 else sandstone
+		var rock_height := rock_radius * rng.randf_range(0.38, 0.52)
+		rock_visual.scale = Vector3(rock_radius * 1.35, rock_height, rock_radius)
+		rock_visual.position.y = rock_height + 0.01
+		rock.add_child(rock_visual)
 		parent.add_child(rock)
+	for i in range(34):
+		var angle := rng.randf_range(0.0, TAU)
+		var radius := rng.randf_range(8.0, 40.0)
+		var plant := Node3D.new()
+		plant.position = Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
+		plant.rotation.y = rng.randf_range(0.0, TAU)
+		var stem_height := rng.randf_range(0.65, 1.25)
+		add_capsule(plant, Vector3(0, stem_height * 0.5, 0), 0.12, stem_height, cactus_green)
+		if i % 3 == 0:
+			var arm_left := add_capsule(plant, Vector3(-0.18, stem_height * 0.55, 0), 0.07, 0.43, cactus_green)
+			arm_left.rotation.z = deg_to_rad(-55.0)
+			var arm_right := add_capsule(plant, Vector3(0.18, stem_height * 0.68, 0), 0.07, 0.38, cactus_green)
+			arm_right.rotation.z = deg_to_rad(50.0)
+		else:
+			for twig in range(3):
+				var twig_mesh := MeshInstance3D.new()
+				var twig_shape := CylinderMesh.new()
+				twig_shape.top_radius = 0.015
+				twig_shape.bottom_radius = 0.035
+				twig_shape.height = 0.5
+				twig_mesh.mesh = twig_shape
+				twig_mesh.material_override = dry_plant
+				twig_mesh.position = Vector3(rng.randf_range(-0.22, 0.22), 0.22, rng.randf_range(-0.22, 0.22))
+				twig_mesh.rotation.z = rng.randf_range(-0.65, 0.65)
+				plant.add_child(twig_mesh)
+		parent.add_child(plant)
 
 func make_forest(parent: Node3D) -> void:
 	var rng := RandomNumberGenerator.new()
@@ -1159,6 +1181,8 @@ func show_screen(which: String) -> void:
 			elif developer_return_screen == "menu":
 				screen_art.texture = load("res://assets/title_art.svg")
 				screen_art.visible = true
+	set_map_collisions_enabled(forest_root, forest_root.visible)
+	set_map_collisions_enabled(desert_root, desert_root.visible)
 	match which:
 		"menu":
 			add_title("ЛЕСНАЯ ТЬМА", 35)
@@ -1790,6 +1814,15 @@ func enter_arena() -> void:
 	for shot in stone_projectiles:
 		if is_instance_valid(shot.node): shot.node.queue_free()
 	stone_projectiles.clear()
+	for shot in hostile_projectiles:
+		var hostile_node = shot.get("node")
+		if is_instance_valid(hostile_node): hostile_node.queue_free()
+	hostile_projectiles.clear()
+	for tornado in fire_tornadoes:
+		if is_instance_valid(tornado): tornado.queue_free()
+	fire_tornadoes.clear()
+	poison_ticks_remaining = 0
+	poison_tick_clock = 0.0
 	boss = null
 	player_max_health = 8 if selected_character == "bat" else 10
 	player_health = player_max_health
@@ -1911,6 +1944,9 @@ func _physics_process(delta: float) -> void:
 	update_camera()
 	update_bat_projectiles(delta)
 	update_stone_projectiles(delta)
+	update_hostile_projectiles(delta)
+	update_fire_tornadoes(delta)
+	update_player_poison(delta)
 	update_experience_orbs(delta)
 	poll_active_claw_collisions()
 	update_waves(delta)
@@ -2328,7 +2364,7 @@ func update_hud() -> void:
 		round_label.text = "%s · Босс-волна" % String(DIFFICULTY_NAMES[selected_difficulty])
 	boss_panel.visible = is_instance_valid(boss)
 	if is_instance_valid(boss):
-		boss_health_label.text = "КОРОЛЕВСКИЙ ВЕПРЬ · %d / %d" % [boss_health, boss_max_health]
+		boss_health_label.text = "%s · %d / %d" % [boss_title, boss_health, boss_max_health]
 		boss_health_bar.max_value = boss_max_health
 		boss_health_bar.value = boss_health
 
@@ -2345,7 +2381,7 @@ func update_waves(delta: float) -> void:
 			# Preserve each round's enemy mix as the total spawn count grows.
 			var remaining_spawns := quota - round_spawned
 			var slingshot_quota := maxi(1, roundi(float(quota) / 3.0)) if current_round == 2 else roundi(float(quota) * 0.20)
-			var dog_quota := 0 if current_round == 2 else roundi(float(quota) * (8.0 / 30.0))
+			var dog_quota := 0 if current_round == 2 or selected_map == "desert" else roundi(float(quota) * (8.0 / 30.0))
 			var slingshots_left := maxi(0, slingshot_quota - round_slingshot_spawned)
 			var dogs_left := maxi(0, dog_quota - round_dogs_spawned)
 			var spawn_roll := round_rng.randi_range(0, remaining_spawns - 1)
@@ -2390,6 +2426,10 @@ func spawn_edge_position(min_distance: float) -> Vector3:
 	return Vector3(-player_dir.x * 23.0, 0, -player_dir.y * 23.0) if selected_map == "forest" else Vector3(-player_dir.x * 27.0, 0, -player_dir.y * 27.0)
 
 func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) -> void:
+	if selected_map == "desert":
+		var snake_spawn := use_slingshot or round_rng.randf() < 0.38
+		spawn_desert_mob(snake_spawn, is_debug_spawn)
+		return
 	# Debug spawns use the same rare roll as naturally spawned fork peasants.
 	var can_spawn_rare := not use_slingshot
 	var spawn_roll := round_rng.randf() if can_spawn_rare else 1.0
@@ -2452,6 +2492,190 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 		enemy.scale = Vector3.ONE * 1.20
 	enemy.position = spawn_edge_position(18.0)
 	add_child(enemy)
+
+func spawn_desert_mob(is_snake: bool, is_debug_spawn: bool = false) -> void:
+	var spawn_roll := round_rng.randf()
+	var is_super_rare := spawn_roll < 0.10
+	var is_rare_miniboss := spawn_roll >= 0.10 and spawn_roll < 0.40
+	var is_miniboss := is_super_rare or is_rare_miniboss
+	var special_trait := "double_spit" if is_snake else "sand_aura"
+	var available_traits: Array[String] = ["resurrection", "bubble", "speed"]
+	var rare_traits: Array[String] = []
+	if is_rare_miniboss or is_super_rare:
+		rare_traits.append(special_trait)
+	if is_super_rare:
+		var trait_index := round_rng.randi_range(0, available_traits.size() - 1)
+		rare_traits.append(available_traits[trait_index])
+	var base_health := 2 if is_snake else 3
+	var health := scaled_enemy_health(base_health * (4 if is_super_rare else (2 if is_rare_miniboss else 1)))
+	var enemy := CharacterBody3D.new()
+	enemy.name = "DesertSerpentBoss" if is_snake and is_super_rare else ("DesertScorpionBoss" if is_super_rare else ("DesertSerpentMiniBoss" if is_snake and is_rare_miniboss else ("DesertScorpionMiniBoss" if is_rare_miniboss else ("DesertSerpent" if is_snake else "DesertScorpion"))))
+	enemy.add_to_group("enemies")
+	enemy.add_to_group("peasants")
+	enemy.add_to_group("desert_mobs")
+	if is_rare_miniboss:
+		enemy.add_to_group("mini_boss")
+		enemy.add_to_group("mini_bosses")
+	if is_super_rare:
+		enemy.add_to_group("super_boss")
+		enemy.add_to_group("super_rare_bosses")
+	enemy.set_meta("is_desert_mob", true)
+	enemy.set_meta("desert_type", "snake" if is_snake else "scorpion")
+	enemy.set_meta("is_miniboss", is_miniboss)
+	enemy.set_meta("is_super_rare", is_super_rare)
+	enemy.set_meta("rare_traits", rare_traits)
+	enemy.set_meta("health", health)
+	enemy.set_meta("max_health", health)
+	enemy.set_meta("experience_tier", "boss" if is_super_rare else ("mini_boss" if is_rare_miniboss else "common"))
+	enemy.set_meta("experience_value", 12 if is_super_rare else (5 if is_rare_miniboss else 1))
+	enemy.set_meta("contact_damage", scaled_enemy_damage(4 if is_super_rare else (2 if is_rare_miniboss else 1)))
+	enemy.set_meta("move_speed_multiplier", (1.5 if rare_traits.has("speed") else 1.0) * enemy_speed_multiplier())
+	enemy.set_meta("attack_interval", (0.82 if rare_traits.has("speed") else 1.25) / enemy_speed_multiplier())
+	enemy.set_meta("attack_clock", round_rng.randf_range(0.5, 1.2) / enemy_speed_multiplier())
+	enemy.set_meta("resurrected", false)
+	enemy.set_meta("resurrection_animating", false)
+	enemy.set_meta("desert_anim_clock", round_rng.randf_range(0.0, TAU))
+	enemy.set_meta("scorpion_attack_side", 0)
+	enemy.set_meta("spitting", false)
+	enemy.set_meta("debug_spawn", is_debug_spawn)
+	enemy.set_meta("bubble_shield_charged", rare_traits.has("bubble"))
+	enemy.set_meta("bubble_shield_recharge", 0.0)
+	var body_shape := CollisionShape3D.new()
+	var body_capsule := CapsuleShape3D.new()
+	body_capsule.radius = 0.40 if not is_snake else 0.34
+	body_capsule.height = 1.2 if not is_snake else 1.45
+	body_shape.shape = body_capsule
+	body_shape.position.y = body_capsule.height * 0.5
+	enemy.add_child(body_shape)
+	if is_snake:
+		var snake_parts := make_desert_snake_model(enemy, rare_traits, is_super_rare)
+		enemy.set_meta("snake_segments", snake_parts.segments)
+		enemy.set_meta("snake_head", snake_parts.head)
+	else:
+		var scorpion_parts := make_desert_scorpion_model(enemy, rare_traits, is_super_rare)
+		enemy.set_meta("scorpion_legs", scorpion_parts.legs)
+		enemy.set_meta("scorpion_claws", scorpion_parts.claws)
+		enemy.set_meta("sand_grains", scorpion_parts.grains)
+	if not rare_traits.is_empty():
+		var ability_names := {
+			"sand_aura": "ПЕСЧАНЫЙ ВИХРЬ",
+			"double_spit": "ДВОЙНОЙ ПЛЕВОК",
+			"resurrection": "ВОСКРЕШЕНИЕ",
+			"bubble": "БАБЛ-ЩИТ",
+			"speed": "СКОРОСТЬ"
+		}
+		var ability_colors := {
+			"sand_aura": Color("e4bd5b"),
+			"double_spit": Color("a9e85e"),
+			"resurrection": Color("d58aff"),
+			"bubble": Color("65e8ff"),
+			"speed": Color("82e8ff")
+		}
+		var ability_text := ""
+		for trait_id in rare_traits:
+			if not ability_text.is_empty(): ability_text += " · "
+			ability_text += String(ability_names.get(trait_id, ""))
+		var ability_label := Label3D.new()
+		ability_label.name = "DesertRareAbilityLabel"
+		ability_label.text = ability_text
+		ability_label.position = Vector3(0, 1.50 if is_snake else 1.68, 0)
+		ability_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		ability_label.font_size = 26
+		ability_label.pixel_size = 0.006
+		ability_label.outline_size = 6
+		ability_label.outline_modulate = Color("100d14")
+		ability_label.modulate = Color("ffe07a") if rare_traits.size() > 1 else ability_colors.get(rare_traits[0], Color.WHITE)
+		enemy.add_child(ability_label)
+	if rare_traits.has("bubble"):
+		var shield_material := material(Color(0.25, 0.78, 0.98, 0.18), 0.2, true)
+		shield_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var shield := add_ball(enemy, Vector3(0, 0.85, 0), Vector3(1.05, 1.45, 1.05), shield_material)
+		enemy.set_meta("bubble_shield_visual", shield)
+		enemy.set_meta("bubble_shield_charged", true)
+	if is_rare_miniboss:
+		enemy.scale = Vector3.ONE * 1.08
+	elif is_super_rare:
+		enemy.scale = Vector3.ONE * 1.20
+	enemy.position = spawn_edge_position(18.0)
+	add_child(enemy)
+
+func make_desert_scorpion_model(parent: Node3D, rare_traits: Array[String], is_super_rare: bool) -> Dictionary:
+	var shell := material(Color("6c3e2e") if not is_super_rare else Color("392c3f"), 0.48)
+	var shell_light := material(Color("b06c39") if not is_super_rare else Color("743c66"), 0.42)
+	var dark := material(Color("33241f"), 0.58)
+	var eye_mat := material(Color("ffb23e"), 0.25, true)
+	add_ball(parent, Vector3(0, 0.54, 0.05), Vector3(0.48, 0.34, 0.63), shell)
+	add_ball(parent, Vector3(0, 0.56, -0.50), Vector3(0.35, 0.26, 0.33), shell_light)
+	var legs: Array[Node3D] = []
+	for side in [-1.0, 1.0]:
+		for i in range(3):
+			var leg := Node3D.new()
+			leg.position = Vector3(side * 0.30, 0.43, 0.27 - float(i) * 0.27)
+			parent.add_child(leg)
+			var upper := add_capsule(leg, Vector3(side * 0.19, -0.01, 0.02), 0.055, 0.40, shell_light)
+			upper.rotation.z = side * deg_to_rad(58.0)
+			var lower := add_capsule(leg, Vector3(side * 0.35, -0.10, -0.02), 0.045, 0.38, dark)
+			lower.rotation.z = side * deg_to_rad(105.0)
+			legs.append(leg)
+	var claws: Array[Node3D] = []
+	for side in [-1.0, 1.0]:
+		var claw := Node3D.new()
+		claw.position = Vector3(side * 0.48, 0.46, -0.42)
+		parent.add_child(claw)
+		var forearm := add_capsule(claw, Vector3(side * 0.12, 0, -0.18), 0.09, 0.42, shell_light)
+		forearm.rotation.z = side * deg_to_rad(52.0)
+		add_ball(claw, Vector3(side * 0.28, 0.02, -0.36), Vector3(0.20, 0.15, 0.23), shell)
+		var inner_tip := add_capsule(claw, Vector3(side * 0.35, 0.02, -0.53), 0.045, 0.26, dark)
+		inner_tip.rotation.z = side * deg_to_rad(48.0)
+		var outer_tip := add_capsule(claw, Vector3(side * 0.16, 0.02, -0.54), 0.045, 0.24, dark)
+		outer_tip.rotation.z = -side * deg_to_rad(48.0)
+		claws.append(claw)
+	var tail := Node3D.new()
+	tail.position = Vector3(0, 0.70, 0.38)
+	parent.add_child(tail)
+	for i in range(4):
+		var segment := add_ball(tail, Vector3(0, float(i) * 0.17, float(i) * 0.14), Vector3(0.22 - i * 0.035, 0.18, 0.20 - i * 0.025), shell_light if i % 2 == 0 else shell)
+		segment.rotation.x = deg_to_rad(-15.0)
+	var stinger_mesh := CylinderMesh.new()
+	stinger_mesh.top_radius = 0.0
+	stinger_mesh.bottom_radius = 0.12
+	stinger_mesh.height = 0.42
+	var stinger := MeshInstance3D.new()
+	stinger.mesh = stinger_mesh
+	stinger.material_override = dark
+	stinger.position = Vector3(0, 0.72, 0.55)
+	tail.add_child(stinger)
+	add_ball(parent, Vector3(-0.15, 0.67, -0.75), Vector3(0.08, 0.08, 0.06), eye_mat)
+	add_ball(parent, Vector3(0.15, 0.67, -0.75), Vector3(0.08, 0.08, 0.06), eye_mat)
+	var grains: Array[MeshInstance3D] = []
+	if rare_traits.has("sand_aura"):
+		for i in range(7):
+			var grain := add_ball(parent, Vector3.ZERO, Vector3(0.11, 0.10, 0.11), material(Color("d7a646"), 0.62, true))
+			grain.set_meta("orbit_angle", TAU * float(i) / 7.0)
+			grain.set_meta("orbit_height", 0.36 + float(i % 3) * 0.17)
+			grains.append(grain)
+	return {"legs": legs, "claws": claws, "grains": grains}
+
+func make_desert_snake_model(parent: Node3D, rare_traits: Array[String], is_super_rare: bool) -> Dictionary:
+	var body_mat := material(Color("69733e") if not is_super_rare else Color("423b5d"), 0.55)
+	var belly_mat := material(Color("c4a061") if not is_super_rare else Color("b0794c"), 0.78)
+	var scale_mat := material(Color("a28a4c") if not is_super_rare else Color("c07d44"), 0.48)
+	var eye_mat := material(Color("fbdf69"), 0.2, true)
+	var segments: Array[MeshInstance3D] = []
+	for i in range(8):
+		var z := 0.82 - float(i) * 0.24
+		var width := 0.34 - float(i) * 0.025
+		var segment := add_ball(parent, Vector3(0, 0.32 + sin(float(i) * 0.72) * 0.06, z), Vector3(width, width * 0.75, 0.34), body_mat if i % 2 == 0 else scale_mat)
+		add_ball(parent, Vector3(0, 0.19, z), Vector3(width * 0.82, 0.10, 0.30), belly_mat)
+		segments.append(segment)
+	var head := Node3D.new()
+	head.position = Vector3(0, 0.56, -0.82)
+	parent.add_child(head)
+	add_ball(head, Vector3(0, 0, 0), Vector3(0.42, 0.30, 0.50), body_mat)
+	add_ball(head, Vector3(0, -0.12, -0.25), Vector3(0.38, 0.14, 0.36), belly_mat)
+	add_ball(head, Vector3(-0.18, 0.10, -0.28), Vector3(0.07, 0.08, 0.06), eye_mat)
+	add_ball(head, Vector3(0.18, 0.10, -0.28), Vector3(0.07, 0.08, 0.06), eye_mat)
+	return {"segments": segments, "head": head}
 
 func spawn_dog(is_debug_spawn: bool = false) -> void:
 	var dog := CharacterBody3D.new()
@@ -2927,6 +3151,9 @@ func update_peasants(delta: float) -> void:
 			enemy.set_meta("knockback_velocity", impulse)
 			enemy.set_meta("knockback_time", maxf(0.0, knockback_time - delta))
 			continue
+		if bool(enemy.get_meta("is_desert_mob", false)):
+			update_desert_mob(enemy, delta)
+			continue
 		var toward: Vector3 = player.global_position - enemy.global_position
 		toward.y = 0
 		var distance: float = toward.length()
@@ -2955,6 +3182,204 @@ func update_peasants(delta: float) -> void:
 		enemy.move_and_slide()
 		update_miniboss_fire_trail(enemy, delta)
 	if player_health <= 0: finish_run(false)
+
+func update_desert_mob(enemy: CharacterBody3D, delta: float) -> void:
+	var toward: Vector3 = player.global_position - enemy.global_position
+	toward.y = 0.0
+	var distance := toward.length()
+	if distance > 0.001:
+		enemy.rotation.y = atan2(-toward.x, -toward.z)
+	var clock := float(enemy.get_meta("desert_anim_clock", 0.0)) + delta
+	enemy.set_meta("desert_anim_clock", clock)
+	var is_snake := String(enemy.get_meta("desert_type", "scorpion")) == "snake"
+	var attacking := bool(enemy.get_meta("spitting", false)) if is_snake else bool(enemy.get_meta("scorpion_attacking", false))
+	var speed := 2.45 * float(enemy.get_meta("move_speed_multiplier", 1.0))
+	if is_snake:
+		var head = enemy.get_meta("snake_head", null)
+		var segments: Array = enemy.get_meta("snake_segments", [])
+		for i in range(segments.size()):
+			var segment = segments[i]
+			if is_instance_valid(segment):
+				segment.position.y = 0.32 + sin(clock * 5.2 - float(i) * 0.66) * 0.11
+				segment.position.x = sin(clock * 3.0 - float(i) * 0.55) * 0.10
+		if is_instance_valid(head):
+			head.position.y = 0.56 + (0.12 if attacking else absf(sin(clock * 5.0)) * 0.05)
+		if attacking:
+			enemy.velocity = Vector3.ZERO
+		elif distance > 10.5:
+			enemy.velocity = toward.normalized() * speed
+		elif distance < 6.0:
+			enemy.velocity = -toward.normalized() * speed * 0.72
+		else:
+			enemy.velocity = Vector3.ZERO
+		var attack_clock := float(enemy.get_meta("attack_clock", 0.6)) - delta
+		if not attacking and distance <= 15.0 and attack_clock <= 0.0:
+			enemy.set_meta("attack_clock", float(enemy.get_meta("attack_interval", 1.25)))
+			animate_desert_snake_spit(enemy)
+		else:
+			enemy.set_meta("attack_clock", attack_clock)
+	else:
+		var legs: Array = enemy.get_meta("scorpion_legs", [])
+		var claws: Array = enemy.get_meta("scorpion_claws", [])
+		var moving := distance > 2.2 and not attacking
+		for i in range(legs.size()):
+			var leg = legs[i]
+			if is_instance_valid(leg):
+				leg.rotation.x = sin(clock * 9.0 + float(i) * PI * 0.52) * (0.34 if moving else 0.06)
+		if attacking:
+			enemy.velocity = Vector3.ZERO
+		elif distance > 1.95:
+			enemy.velocity = toward.normalized() * speed
+		else:
+			enemy.velocity = Vector3.ZERO
+		var attack_clock := float(enemy.get_meta("attack_clock", 0.6)) - delta
+		if not attacking and distance <= 2.65 and attack_clock <= 0.0:
+			enemy.set_meta("attack_clock", float(enemy.get_meta("attack_interval", 1.25)))
+			animate_desert_scorpion_claw(enemy)
+		else:
+			enemy.set_meta("attack_clock", attack_clock)
+		if claws.size() == 2 and not attacking:
+			for claw in claws:
+				if is_instance_valid(claw):
+					claw.rotation.z = move_toward(claw.rotation.z, 0.0, delta * 1.5)
+			var grains: Array = enemy.get_meta("sand_grains", [])
+			if grains.size() > 0:
+				for grain in grains:
+					if is_instance_valid(grain):
+						var angle := float(grain.get_meta("orbit_angle", 0.0)) + clock * 0.65
+						var orbit_height := float(grain.get_meta("orbit_height", 0.5))
+						grain.position = Vector3(cos(angle) * 1.18, orbit_height + sin(clock * 2.0 + angle) * 0.07, sin(angle) * 1.18)
+				var aura_clock := float(enemy.get_meta("sand_aura_clock", 0.0)) - delta
+				if distance <= 2.05 and aura_clock <= 0.0:
+					damage_player(int(enemy.get_meta("contact_damage", 1)))
+					aura_clock = 0.85
+				enemy.set_meta("sand_aura_clock", maxf(aura_clock, 0.0))
+	enemy.move_and_slide()
+
+func animate_desert_scorpion_claw(enemy: CharacterBody3D) -> void:
+	var claws: Array = enemy.get_meta("scorpion_claws", [])
+	if claws.size() != 2:
+		return
+	var side := int(enemy.get_meta("scorpion_attack_side", 0))
+	enemy.set_meta("scorpion_attack_side", 1 - side)
+	enemy.set_meta("scorpion_attacking", true)
+	var claw = claws[side]
+	var base_z := 0.0
+	var swing := create_tween()
+	swing.set_trans(Tween.TRANS_BACK)
+	swing.set_ease(Tween.EASE_OUT)
+	swing.tween_property(claw, "rotation:z", deg_to_rad(72.0 if side == 0 else -72.0), 0.16)
+	swing.tween_callback(strike_with_desert_scorpion.bind(enemy))
+	swing.set_ease(Tween.EASE_IN_OUT)
+	swing.tween_property(claw, "rotation:z", base_z, 0.22)
+	swing.tween_callback(func():
+		if is_instance_valid(enemy): enemy.set_meta("scorpion_attacking", false)
+	)
+
+func strike_with_desert_scorpion(enemy: CharacterBody3D) -> void:
+	if not is_instance_valid(enemy) or screen != "game":
+		return
+	if enemy.global_position.distance_to(player.global_position) <= 2.7:
+		damage_player(int(enemy.get_meta("contact_damage", 1)))
+
+func animate_desert_snake_spit(enemy: CharacterBody3D) -> void:
+	if not is_instance_valid(enemy):
+		return
+	enemy.set_meta("spitting", true)
+	var head = enemy.get_meta("snake_head", null)
+	if not is_instance_valid(head):
+		enemy.set_meta("spitting", false)
+		return
+	var base_y := float(head.position.y)
+	var rare_traits: Array = enemy.get_meta("rare_traits", [])
+	var lunge := create_tween()
+	lunge.set_trans(Tween.TRANS_SINE)
+	lunge.set_ease(Tween.EASE_OUT)
+	lunge.tween_property(head, "position:z", -1.02, 0.12)
+	lunge.tween_callback(launch_desert_snake_spit.bind(enemy))
+	if rare_traits.has("double_spit"):
+		lunge.tween_interval(0.34)
+		lunge.tween_callback(launch_desert_snake_spit.bind(enemy))
+	lunge.tween_property(head, "position:z", -0.82, 0.16)
+	lunge.tween_callback(func():
+		if is_instance_valid(enemy):
+			enemy.set_meta("spitting", false)
+			if is_instance_valid(head): head.position.y = base_y
+	)
+
+func launch_desert_snake_spit(enemy: CharacterBody3D) -> void:
+	if not is_instance_valid(enemy) or screen != "game":
+		return
+	var head = enemy.get_meta("snake_head", null)
+	var origin: Vector3 = enemy.global_position + Vector3(0, 0.85, 0)
+	if is_instance_valid(head): origin = head.global_position + enemy.global_transform.basis * Vector3(0, 0.1, -0.35)
+	var direction: Vector3 = player.global_position + Vector3(0, 0.75, 0) - origin
+	direction.y *= 0.18
+	if direction.length_squared() < 0.001: return
+	launch_hostile_projectile(origin, direction.normalized(), "poison", int(enemy.get_meta("contact_damage", 1)), true)
+
+func launch_hostile_projectile(at: Vector3, direction: Vector3, projectile_type: String, damage: int, poison: bool = false) -> void:
+	var projectile := Node3D.new()
+	projectile.name = "PoisonSpit" if poison else "IfritFireball"
+	var color := Color("86d34b") if poison else Color("ff6828")
+	var core := Color("d8ff75") if poison else Color("ffe36a")
+	add_ball(projectile, Vector3.ZERO, Vector3(0.38, 0.32, 0.42), material(color, 0.25, true))
+	add_ball(projectile, Vector3(0, 0.015, -0.04), Vector3(0.19, 0.17, 0.21), material(core, 0.2, true))
+	var hitbox := Area3D.new()
+	hitbox.collision_layer = 0
+	hitbox.collision_mask = 1
+	var shape_node := CollisionShape3D.new()
+	var shape := SphereShape3D.new()
+	shape.radius = 0.32
+	shape_node.shape = shape
+	hitbox.add_child(shape_node)
+	projectile.add_child(hitbox)
+	add_child(projectile)
+	projectile.global_position = at
+	if direction.length_squared() > 0.001: projectile.look_at(at + direction, Vector3.UP)
+	hitbox.body_entered.connect(_on_hostile_projectile_body_entered.bind(projectile))
+	hostile_projectiles.append({"node": projectile, "direction": direction.normalized(), "type": projectile_type, "damage": damage, "poison": poison, "life": 4.0})
+
+func _on_hostile_projectile_body_entered(body: Node3D, projectile: Node3D) -> void:
+	if body != player or not is_instance_valid(projectile) or bool(projectile.get_meta("spent", false)):
+		return
+	projectile.set_meta("spent", true)
+	for i in range(hostile_projectiles.size()):
+		var shot: Dictionary = hostile_projectiles[i]
+		if shot.get("node") != projectile: continue
+		damage_player(int(shot.get("damage", 1)))
+		if bool(shot.get("poison", false)): apply_player_poison(1)
+		break
+	projectile.queue_free()
+
+func update_hostile_projectiles(delta: float) -> void:
+	for i in range(hostile_projectiles.size() - 1, -1, -1):
+		var shot: Dictionary = hostile_projectiles[i]
+		var projectile = shot.get("node")
+		if not is_instance_valid(projectile) or projectile.is_queued_for_deletion():
+			hostile_projectiles.remove_at(i)
+			continue
+		projectile.global_position += shot.direction * (10.0 if bool(shot.get("poison", false)) else 8.5) * delta
+		projectile.rotate_y(delta * 2.8)
+		shot.life = float(shot.get("life", 0.0)) - delta
+		if shot.life <= 0.0 or projectile.global_position.distance_to(player.global_position) > 65.0:
+			projectile.queue_free()
+			hostile_projectiles.remove_at(i)
+		else:
+			hostile_projectiles[i] = shot
+
+func apply_player_poison(ticks: int) -> void:
+	if ticks <= 0: return
+	if poison_ticks_remaining == 0: poison_tick_clock = 0.9
+	poison_ticks_remaining = maxi(poison_ticks_remaining, ticks)
+
+func update_player_poison(delta: float) -> void:
+	if poison_ticks_remaining <= 0: return
+	poison_tick_clock -= delta
+	if poison_tick_clock <= 0.0:
+		poison_ticks_remaining -= 1
+		poison_tick_clock = 1.0
+		damage_player(1)
 
 func update_dog(enemy: CharacterBody3D, toward: Vector3, distance: float, delta: float) -> void:
 	if bool(enemy.get_meta("dog_attacking", false)):
@@ -3402,6 +3827,21 @@ func _on_stone_projectile_body_entered(body: Node3D, rock: Area3D) -> void:
 func damage_enemy(target: Node, amount: int) -> void:
 	if not is_instance_valid(target): return
 	if bool(target.get_meta("resurrection_animating", false)): return
+	if target.is_in_group("boss") and String(target.get_meta("boss_type", "")) == "solar_ifrit":
+		var dash_state := String(target.get_meta("ifrit_dash_state", ""))
+		if dash_state != "": return
+		var evade_cooldown := float(target.get_meta("ifrit_evasion_cooldown", 0.0))
+		if dash_state == "" and evade_cooldown <= 0.0 and round_rng.randf() < 0.32:
+			var escape: Vector3 = target.global_position - player.global_position
+			escape.y = 0.0
+			if escape.length_squared() < 0.001: escape = Vector3.RIGHT
+			escape = escape.normalized()
+			var side := Vector3(-escape.z, 0.0, escape.x) * (1.0 if round_rng.randf() < 0.5 else -1.0)
+			target.set_meta("ifrit_dash_direction", (escape * 0.55 + side * 0.85).normalized())
+			target.set_meta("ifrit_dash_state", "windup")
+			target.set_meta("ifrit_dash_timer", 0.18)
+			target.set_meta("ifrit_evasion_cooldown", 2.8)
+			return
 	if target.is_in_group("peasants") and bool(target.get_meta("bubble_shield_charged", false)):
 		break_bubble_shield(target as CharacterBody3D)
 		return
@@ -3701,6 +4141,9 @@ func award_experience(amount: int) -> void:
 		open_level_up_choice()
 
 func spawn_boss() -> void:
+	if selected_map == "desert":
+		spawn_solar_ifrit()
+		return
 	var pig := CharacterBody3D.new()
 	pig.name = "CrownedBoarBoss"
 	pig.add_to_group("enemies")
@@ -3768,6 +4211,7 @@ func spawn_boss() -> void:
 	boss = pig
 	boss_max_health = scaled_enemy_health(20)
 	boss_health = boss_max_health
+	boss_title = "КОРОЛЕВСКИЙ ВЕПРЬ"
 	boss_health_bar.max_value = boss_max_health
 	boss_health_bar.value = boss_health
 	boss_state = "approach"
@@ -3795,8 +4239,232 @@ func spawn_boss() -> void:
 	boss_jump_marker.visible = false
 	add_child(boss_jump_marker)
 
+func spawn_solar_ifrit() -> void:
+	var ifrit := CharacterBody3D.new()
+	ifrit.name = "SolarIfritBoss"
+	ifrit.add_to_group("enemies")
+	ifrit.add_to_group("boss")
+	ifrit.add_to_group("main_boss")
+	ifrit.set_meta("boss_type", "solar_ifrit")
+	ifrit.set_meta("ifrit_fire_clock", 1.0)
+	ifrit.set_meta("ifrit_tornado_clock", 4.2)
+	ifrit.set_meta("ifrit_dash_clock", 5.2)
+	ifrit.set_meta("ifrit_dash_state", "")
+	ifrit.set_meta("ifrit_dash_timer", 0.0)
+	ifrit.set_meta("ifrit_dash_direction", Vector3.ZERO)
+	ifrit.set_meta("ifrit_dash_hit", false)
+	ifrit.set_meta("ifrit_dash_trail_clock", 0.0)
+	ifrit.set_meta("ifrit_evasion_cooldown", 1.0)
+	var shape_node := CollisionShape3D.new()
+	var body_shape := CapsuleShape3D.new()
+	body_shape.radius = 1.0
+	body_shape.height = 3.1
+	shape_node.shape = body_shape
+	shape_node.position.y = 1.55
+	ifrit.add_child(shape_node)
+	var robe := material(Color("b9431f"), 0.4, true)
+	var flame_mat := material(Color("ff8124"), 0.3, true)
+	var dark := material(Color("54261d"), 0.52)
+	var gold := material(Color("f4bd4c"), 0.25, true)
+	var eye_mat := material(Color("fff08a"), 0.15, true)
+	add_ball(ifrit, Vector3(0, 1.42, 0), Vector3(1.05, 1.18, 0.78), robe)
+	add_ball(ifrit, Vector3(0, 2.20, -0.02), Vector3(0.58, 0.64, 0.55), dark)
+	add_ball(ifrit, Vector3(0, 2.22, -0.33), Vector3(0.43, 0.35, 0.31), flame_mat)
+	add_ball(ifrit, Vector3(-0.2, 2.27, -0.57), Vector3(0.075, 0.07, 0.045), eye_mat)
+	add_ball(ifrit, Vector3(0.2, 2.27, -0.57), Vector3(0.075, 0.07, 0.045), eye_mat)
+	for side in [-1.0, 1.0]:
+		var horn_mesh := CylinderMesh.new()
+		horn_mesh.top_radius = 0.0
+		horn_mesh.bottom_radius = 0.17
+		horn_mesh.height = 0.8
+		var horn := MeshInstance3D.new()
+		horn.mesh = horn_mesh
+		horn.material_override = gold
+		horn.position = Vector3(side * 0.4, 2.68, -0.02)
+		horn.rotation.z = deg_to_rad(-side * 30.0)
+		ifrit.add_child(horn)
+	var arms: Array[Node3D] = []
+	for side in [-1.0, 1.0]:
+		var arm := Node3D.new()
+		arm.position = Vector3(side * 0.76, 1.94, 0.0)
+		ifrit.add_child(arm)
+		var forearm := add_capsule(arm, Vector3(side * 0.22, -0.22, 0), 0.18, 0.78, robe)
+		forearm.rotation.z = side * deg_to_rad(48.0)
+		add_ball(arm, Vector3(side * 0.48, -0.46, -0.05), Vector3(0.23, 0.22, 0.23), gold)
+		arms.append(arm)
+	var flames: Array[MeshInstance3D] = []
+	for i in range(9):
+		var flame_mesh := CylinderMesh.new()
+		flame_mesh.top_radius = 0.01
+		flame_mesh.bottom_radius = 0.14 if i % 2 == 0 else 0.11
+		flame_mesh.height = 0.52 + float(i % 3) * 0.13
+		var flame := MeshInstance3D.new()
+		flame.mesh = flame_mesh
+		flame.material_override = flame_mat if i % 2 == 0 else gold
+		var angle := TAU * float(i) / 9.0
+		flame.position = Vector3(cos(angle) * 0.78, 0.72 + float(i % 3) * 0.12, sin(angle) * 0.58)
+		ifrit.add_child(flame)
+		flames.append(flame)
+	ifrit.set_meta("ifrit_arms", arms)
+	ifrit.set_meta("ifrit_flames", flames)
+	ifrit.position = spawn_edge_position(20.0)
+	add_child(ifrit)
+	boss = ifrit
+	boss_max_health = scaled_enemy_health(48)
+	boss_health = boss_max_health
+	boss_title = "СОЛНЕЧНЫЙ ИФРИТ"
+	boss_state = "ranged"
+	boss_state_timer = 0.0
+	boss_contact_cooldown = 0.0
+	boss_legs.clear()
+	if is_instance_valid(boss_charge_line): boss_charge_line.visible = false
+	if is_instance_valid(boss_jump_marker): boss_jump_marker.visible = false
+
+func update_solar_ifrit(delta: float) -> void:
+	if not is_instance_valid(boss) or screen != "game": return
+	var toward: Vector3 = player.global_position - boss.global_position
+	toward.y = 0.0
+	var distance := toward.length()
+	if distance > 0.001: boss.rotation.y = atan2(-toward.x, -toward.z)
+	var fire_clock := float(boss.get_meta("ifrit_fire_clock", 0.0)) - delta
+	var tornado_clock := float(boss.get_meta("ifrit_tornado_clock", 0.0)) - delta
+	var dash_clock := float(boss.get_meta("ifrit_dash_clock", 0.0)) - delta
+	boss.set_meta("ifrit_evasion_cooldown", maxf(0.0, float(boss.get_meta("ifrit_evasion_cooldown", 0.0)) - delta))
+	var dash_state := String(boss.get_meta("ifrit_dash_state", ""))
+	if dash_state == "windup":
+		var windup := float(boss.get_meta("ifrit_dash_timer", 0.0)) - delta
+		boss.set_meta("ifrit_dash_timer", windup)
+		boss.velocity = Vector3.ZERO
+		if windup <= 0.0:
+			boss.set_meta("ifrit_dash_state", "dash")
+			boss.set_meta("ifrit_dash_timer", 0.58)
+			boss.set_meta("ifrit_dash_hit", false)
+			boss.set_meta("ifrit_dash_trail_clock", 0.0)
+	elif dash_state == "dash":
+		var dash_time := float(boss.get_meta("ifrit_dash_timer", 0.0)) - delta
+		var dash_direction: Vector3 = boss.get_meta("ifrit_dash_direction", Vector3.RIGHT)
+		boss.velocity = dash_direction * 12.5
+		var trail_clock := float(boss.get_meta("ifrit_dash_trail_clock", 0.0)) + delta
+		if trail_clock >= 0.12:
+			trail_clock = 0.0
+			spawn_miniboss_fire_trail(boss.global_position + Vector3(0, 0.05, 0))
+		boss.set_meta("ifrit_dash_trail_clock", trail_clock)
+		if not bool(boss.get_meta("ifrit_dash_hit", false)) and boss.global_position.distance_to(player.global_position) < 1.8:
+			damage_player(scaled_enemy_damage(3))
+			boss.set_meta("ifrit_dash_hit", true)
+		boss.set_meta("ifrit_dash_timer", dash_time)
+		if dash_time <= 0.0:
+			boss.set_meta("ifrit_dash_state", "")
+			dash_clock = 5.8
+			boss.velocity = Vector3.ZERO
+	else:
+		if dash_clock <= 0.0:
+			var escape := boss.global_position - player.global_position
+			escape.y = 0.0
+			if escape.length_squared() < 0.001: escape = Vector3.RIGHT
+			escape = escape.normalized()
+			var side := Vector3(-escape.z, 0.0, escape.x) * (1.0 if round_rng.randf() < 0.5 else -1.0)
+			boss.set_meta("ifrit_dash_direction", (escape * 0.55 + side * 0.85).normalized())
+			boss.set_meta("ifrit_dash_state", "windup")
+			boss.set_meta("ifrit_dash_timer", 0.25)
+			dash_clock = 6.0
+			boss.velocity = Vector3.ZERO
+		else:
+			if distance > 11.0: boss.velocity = toward.normalized() * 1.8
+			elif distance < 6.2: boss.velocity = -toward.normalized() * 1.65
+			else: boss.velocity = Vector3.ZERO
+			if fire_clock <= 0.0 and distance < 24.0:
+				var origin := boss.global_position + Vector3(0, 2.05, 0) - boss.global_transform.basis.z * 0.5
+				var aim: Vector3 = player.global_position + Vector3(0, 0.75, 0) - origin
+				launch_hostile_projectile(origin, aim.normalized(), "ifrit_fire", scaled_enemy_damage(2))
+				fire_clock = 1.25
+			if tornado_clock <= 0.0:
+				spawn_ifrit_tornadoes()
+				tornado_clock = 7.0
+	boss.move_and_slide()
+	boss.set_meta("ifrit_fire_clock", fire_clock)
+	boss.set_meta("ifrit_tornado_clock", tornado_clock)
+	boss.set_meta("ifrit_dash_clock", dash_clock)
+	var arms: Array = boss.get_meta("ifrit_arms", [])
+	for i in range(arms.size()):
+		var arm = arms[i]
+		if is_instance_valid(arm): arm.rotation.z = sin(Time.get_ticks_msec() * 0.0025 + float(i) * PI) * 0.15
+	var flames: Array = boss.get_meta("ifrit_flames", [])
+	for i in range(flames.size()):
+		var flame = flames[i]
+		if is_instance_valid(flame):
+			var pulse := 1.0 + sin(Time.get_ticks_msec() * 0.006 + float(i)) * 0.15
+			flame.scale = Vector3(pulse, pulse, pulse)
+
+func spawn_ifrit_tornadoes() -> void:
+	var toward: Vector3 = player.global_position - boss.global_position
+	toward.y = 0.0
+	if toward.length_squared() < 0.001: toward = Vector3.FORWARD
+	toward = toward.normalized()
+	var side := Vector3(-toward.z, 0.0, toward.x)
+	for offset in [-1.0, 1.0]:
+		var tornado := Area3D.new()
+		tornado.name = "FireSandTornado"
+		tornado.collision_layer = 0
+		tornado.collision_mask = 1
+		tornado.set_meta("age", 0.0)
+		tornado.set_meta("life", 4.6)
+		tornado.set_meta("velocity", (toward + side * float(offset) * 0.24).normalized() * 3.4)
+		tornado.set_meta("hit_player", false)
+		var hitbox := CollisionShape3D.new()
+		var tornado_shape := SphereShape3D.new()
+		tornado_shape.radius = 0.9
+		hitbox.shape = tornado_shape
+		hitbox.position.y = 0.9
+		tornado.add_child(hitbox)
+		var visual := Node3D.new()
+		tornado.add_child(visual)
+		var sand_mat := material(Color("dba13f"), 0.35, true)
+		var fire_mat := material(Color("ff5625"), 0.3, true)
+		for i in range(5):
+			var angle := TAU * float(i) / 5.0
+			var cone_mesh := CylinderMesh.new()
+			cone_mesh.top_radius = 0.02
+			cone_mesh.bottom_radius = 0.28
+			cone_mesh.height = 0.8 + float(i % 2) * 0.25
+			var swirl := MeshInstance3D.new()
+			swirl.mesh = cone_mesh
+			swirl.material_override = fire_mat if i % 2 == 0 else sand_mat
+			swirl.position = Vector3(cos(angle) * (0.25 + float(i) * 0.10), 0.35 + float(i % 3) * 0.2, sin(angle) * (0.25 + float(i) * 0.10))
+			swirl.rotation.z = PI
+			visual.add_child(swirl)
+		tornado.body_entered.connect(_on_ifrit_tornado_body_entered.bind(tornado))
+		add_child(tornado)
+		tornado.global_position = boss.global_position + toward * 1.2 + side * float(offset) * 0.75
+		fire_tornadoes.append(tornado)
+
+func _on_ifrit_tornado_body_entered(body: Node3D, tornado: Area3D) -> void:
+	if body != player or not is_instance_valid(tornado) or bool(tornado.get_meta("hit_player", false)): return
+	tornado.set_meta("hit_player", true)
+	damage_player(scaled_enemy_damage(2))
+
+func update_fire_tornadoes(delta: float) -> void:
+	for i in range(fire_tornadoes.size() - 1, -1, -1):
+		var tornado := fire_tornadoes[i]
+		if not is_instance_valid(tornado) or tornado.is_queued_for_deletion():
+			fire_tornadoes.remove_at(i)
+			continue
+		var age := float(tornado.get_meta("age", 0.0)) + delta
+		tornado.set_meta("age", age)
+		var velocity: Vector3 = tornado.get_meta("velocity", Vector3.ZERO)
+		tornado.global_position += velocity * delta
+		if tornado.get_child_count() > 1:
+			var visual := tornado.get_child(1) as Node3D
+			visual.rotation.y += delta * 4.0
+		if age >= float(tornado.get_meta("life", 4.6)) or tornado.global_position.distance_to(player.global_position) > 60.0:
+			tornado.queue_free()
+			fire_tornadoes.remove_at(i)
+
 func update_boss(delta: float) -> void:
 	if not is_instance_valid(boss) or screen != "game": return
+	if String(boss.get_meta("boss_type", "")) == "solar_ifrit":
+		update_solar_ifrit(delta)
+		return
 	var toward: Vector3 = player.global_position - boss.global_position
 	toward.y = 0
 	var distance: float = toward.length()
