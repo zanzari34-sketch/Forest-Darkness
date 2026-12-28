@@ -2232,7 +2232,8 @@ func spawn_edge_position(min_distance: float) -> Vector3:
 	return Vector3(-player_dir.x * 23.0, 0, -player_dir.y * 23.0) if selected_map == "forest" else Vector3(-player_dir.x * 27.0, 0, -player_dir.y * 27.0)
 
 func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) -> void:
-	var can_spawn_rare := not use_slingshot and not is_debug_spawn
+	# Debug spawns use the same rare roll as naturally spawned fork peasants.
+	var can_spawn_rare := not use_slingshot
 	var spawn_roll := round_rng.randf() if can_spawn_rare else 1.0
 	var is_super_rare := can_spawn_rare and spawn_roll < 0.10
 	var is_rare_miniboss := can_spawn_rare and spawn_roll >= 0.10 and spawn_roll < 0.40
@@ -2250,7 +2251,7 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 	if use_slingshot:
 		enemy.add_to_group("slingshot_peasants")
 	var health := 8 if is_super_rare else (4 if is_rare_miniboss else 2)
-	var available_traits: Array[String] = ["speed", "resurrection", "fire"]
+	var available_traits: Array[String] = ["speed", "resurrection", "fire", "bubble"]
 	var rare_traits: Array[String] = []
 	var ability_count := 2 if is_super_rare else (1 if is_rare_miniboss else 0)
 	for i in range(ability_count):
@@ -2269,6 +2270,8 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 	enemy.set_meta("move_speed_multiplier", 1.5 if rare_traits.has("speed") else 1.0)
 	enemy.set_meta("attack_interval", 0.82 if rare_traits.has("speed") else 1.25)
 	enemy.set_meta("fire_trail_clock", 0.0)
+	enemy.set_meta("bubble_shield_charged", rare_traits.has("bubble"))
+	enemy.set_meta("bubble_shield_recharge", 0.0)
 	enemy.set_meta("attack_clock", round_rng.randf_range(0.2, 0.8))
 	enemy.set_meta("is_slingshot", use_slingshot)
 	enemy.set_meta("debug_spawn", is_debug_spawn)
@@ -2325,7 +2328,7 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 		add_ball(parent, Vector3(-0.095, 1.42, -0.245), Vector3(0.045, 0.045, 0.025), eye_glow)
 		add_ball(parent, Vector3(0.095, 1.42, -0.245), Vector3(0.045, 0.045, 0.025), eye_glow)
 	if not rare_traits.is_empty():
-		var ability_names := {"speed": "СКОРОСТЬ", "resurrection": "ВОСКРЕШЕНИЕ", "fire": "ПОЖАР"}
+		var ability_names := {"speed": "СКОРОСТЬ", "resurrection": "ВОСКРЕШЕНИЕ", "fire": "ПОЖАР", "bubble": "БАБЛ-ЩИТ"}
 		var ability_text := ""
 		for trait_id in rare_traits:
 			if not ability_text.is_empty(): ability_text += " · "
@@ -2339,8 +2342,24 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 		ability_label.pixel_size = 0.006
 		ability_label.outline_size = 6
 		ability_label.outline_modulate = Color("100d14")
-		ability_label.modulate = Color("ffe07a") if rare_traits.size() > 1 else (Color("82e8ff") if rare_traits[0] == "speed" else (Color("d58aff") if rare_traits[0] == "resurrection" else Color("ff9a42")))
+		var trait_colors := {"speed": Color("82e8ff"), "resurrection": Color("d58aff"), "fire": Color("ff9a42"), "bubble": Color("65e8ff")}
+		ability_label.modulate = Color("ffe07a") if rare_traits.size() > 1 else trait_colors.get(rare_traits[0], Color.WHITE)
 		parent.add_child(ability_label)
+	if rare_traits.has("bubble"):
+		var shield_mesh := SphereMesh.new()
+		shield_mesh.radius = 0.78
+		shield_mesh.height = 1.90
+		var shield := MeshInstance3D.new()
+		shield.name = "BubbleShield"
+		shield.mesh = shield_mesh
+		shield.position.y = 0.93
+		shield.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var shield_material := material(Color(0.24, 0.78, 1.0, 0.20), 0.2, true)
+		shield_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		shield_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		shield.material_override = shield_material
+		parent.add_child(shield)
+		parent.set_meta("bubble_shield_visual", shield)
 	# Straw hat has a broad brim, raised crown, woven band and small stitch marks.
 	add_ball(parent, Vector3(0, 1.59, 0), Vector3(0.42, 0.075, 0.34), straw)
 	add_ball(parent, Vector3(0, 1.69, 0.015), Vector3(0.27, 0.15, 0.24), straw)
@@ -2440,15 +2459,19 @@ func update_peasants(delta: float) -> void:
 	if screen != "game": return
 	for enemy in get_tree().get_nodes_in_group("peasants"):
 		if not is_instance_valid(enemy): continue
+		update_bubble_shield(enemy, delta)
 		if bool(enemy.get_meta("resurrection_animating", false)):
 			enemy.velocity = Vector3.ZERO
 			continue
 		var knockback_time := float(enemy.get_meta("knockback_time", 0.0))
 		if knockback_time > 0.0:
 			var impulse: Vector3 = enemy.get_meta("knockback_velocity", Vector3.ZERO)
-			enemy.velocity = impulse
+			impulse.y = 0.0
+			enemy.velocity = Vector3(impulse.x, 0.0, impulse.z)
 			enemy.move_and_slide()
-			enemy.set_meta("knockback_velocity", impulse.move_toward(Vector3.ZERO, 12.0 * delta))
+			impulse = impulse.move_toward(Vector3.ZERO, 20.0 * delta)
+			impulse.y = 0.0
+			enemy.set_meta("knockback_velocity", impulse)
 			enemy.set_meta("knockback_time", maxf(0.0, knockback_time - delta))
 			continue
 		var toward: Vector3 = player.global_position - enemy.global_position
@@ -2476,6 +2499,44 @@ func update_peasants(delta: float) -> void:
 		enemy.move_and_slide()
 		update_miniboss_fire_trail(enemy, delta)
 	if player_health <= 0: finish_run(false)
+
+func update_bubble_shield(enemy: CharacterBody3D, delta: float) -> void:
+	var rare_traits: Array = enemy.get_meta("rare_traits", [])
+	if not rare_traits.has("bubble") or bool(enemy.get_meta("bubble_shield_charged", false)):
+		return
+	var remaining := maxf(0.0, float(enemy.get_meta("bubble_shield_recharge", 0.0)) - delta)
+	enemy.set_meta("bubble_shield_recharge", remaining)
+	if remaining > 0.0:
+		return
+	enemy.set_meta("bubble_shield_charged", true)
+	var shield = enemy.get_meta("bubble_shield_visual", null)
+	if is_instance_valid(shield):
+		shield.visible = true
+		shield.scale = Vector3.ONE * 0.25
+		var recharge_tween := create_tween()
+		recharge_tween.set_trans(Tween.TRANS_BACK)
+		recharge_tween.set_ease(Tween.EASE_OUT)
+		recharge_tween.tween_property(shield, "scale", Vector3.ONE, 0.20)
+
+func break_bubble_shield(enemy: CharacterBody3D) -> void:
+	enemy.set_meta("bubble_shield_charged", false)
+	enemy.set_meta("bubble_shield_recharge", 3.0)
+	var shield = enemy.get_meta("bubble_shield_visual", null)
+	if not is_instance_valid(shield):
+		return
+	shield.visible = true
+	shield.scale = Vector3.ONE
+	var break_tween := create_tween()
+	break_tween.set_trans(Tween.TRANS_SINE)
+	break_tween.set_ease(Tween.EASE_OUT)
+	break_tween.tween_property(shield, "scale", Vector3.ONE * 1.16, 0.07)
+	break_tween.set_ease(Tween.EASE_IN)
+	break_tween.tween_property(shield, "scale", Vector3.ONE * 0.02, 0.11)
+	break_tween.tween_callback(func():
+		if is_instance_valid(shield):
+			shield.visible = false
+			shield.scale = Vector3.ONE
+	)
 
 func update_miniboss_fire_trail(enemy: CharacterBody3D, delta: float) -> void:
 	var rare_traits: Array = enemy.get_meta("rare_traits", [])
@@ -2732,15 +2793,18 @@ func _on_stone_projectile_body_entered(body: Node3D, rock: Area3D) -> void:
 func damage_enemy(target: Node, amount: int) -> void:
 	if not is_instance_valid(target): return
 	if bool(target.get_meta("resurrection_animating", false)): return
+	if target.is_in_group("peasants") and bool(target.get_meta("bubble_shield_charged", false)):
+		break_bubble_shield(target as CharacterBody3D)
+		return
 	if target.is_in_group("enemies"):
 		show_enemy_hit_feedback(target)
 	if target.is_in_group("peasants"):
 		var away: Vector3 = target.global_position - player.global_position
-		away.y = 0.12
+		away.y = 0.0
 		if away.length_squared() > 0.001:
 			away = away.normalized()
-			target.set_meta("knockback_velocity", away * 5.2)
-			target.set_meta("knockback_time", 0.28)
+			target.set_meta("knockback_velocity", away * 3.6)
+			target.set_meta("knockback_time", 0.16)
 	if target.is_in_group("boss"):
 		boss_health = maxi(0, boss_health - amount)
 		if boss_health <= 0:
