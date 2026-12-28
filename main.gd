@@ -1493,6 +1493,15 @@ func scaled_enemy_health(base_health: int) -> int:
 func scaled_enemy_damage(base_damage: int) -> int:
 	return base_damage + difficulty_rank()
 
+func rare_enemy_spawn_chances() -> Vector2:
+	# x = super rare, y = rare miniboss. Keep today's rates on Torment and
+	# progressively thin them out on the lower difficulties.
+	match selected_difficulty:
+		"hard": return Vector2(0.025, 0.075)
+		"impossible": return Vector2(0.05, 0.15)
+		"torment": return Vector2(0.10, 0.30)
+		_: return Vector2(0.01, 0.04)
+
 func round_enemy_quota(round_number: int) -> int:
 	if round_number < 1 or round_number > 3:
 		return 0
@@ -2384,8 +2393,11 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 	# Debug spawns use the same rare roll as naturally spawned fork peasants.
 	var can_spawn_rare := not use_slingshot
 	var spawn_roll := round_rng.randf() if can_spawn_rare else 1.0
-	var is_super_rare := can_spawn_rare and spawn_roll < 0.10
-	var is_rare_miniboss := can_spawn_rare and spawn_roll >= 0.10 and spawn_roll < 0.40
+	var rare_chances := rare_enemy_spawn_chances()
+	var super_rare_chance := rare_chances.x
+	var rare_miniboss_chance := rare_chances.y
+	var is_super_rare := can_spawn_rare and spawn_roll < super_rare_chance
+	var is_rare_miniboss := can_spawn_rare and spawn_roll >= super_rare_chance and spawn_roll < super_rare_chance + rare_miniboss_chance
 	var is_miniboss := is_super_rare or is_rare_miniboss
 	var enemy := CharacterBody3D.new()
 	enemy.name = "SlingshotPeasant" if use_slingshot else ("DemonForkBoss" if is_super_rare else ("ForkMiniBoss" if is_rare_miniboss else "ShortPitchforkPeasant"))
