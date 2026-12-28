@@ -47,7 +47,6 @@ var player_max_health := 10
 var character_level := 1
 var experience := 0
 var experience_to_next_level := 6
-var pending_level_choices := 0
 var level_choice_open := false
 var xp_label: Label
 var xp_bar: ProgressBar
@@ -104,7 +103,6 @@ var orbiting_camera := false
 var camera_distance := 12.8
 var blood_texture: Texture2D
 var blood_sprays: Array[Dictionary] = []
-var fire_trails: Array[Area3D] = []
 var red_flash_timer := 0.0
 var red_flash_material: StandardMaterial3D
 var achievement_popup: PanelContainer
@@ -1039,10 +1037,6 @@ func open_level_up_choice() -> void:
 func close_level_up_choice() -> void:
 	level_choice_open = false
 	level_up_overlay.visible = false
-	if pending_level_choices > 0:
-		pending_level_choices -= 1
-		if pending_level_choices > 0:
-			call_deferred("open_level_up_choice")
 
 func show_screen(which: String) -> void:
 	if which != "game" and is_instance_valid(player):
@@ -1467,23 +1461,6 @@ func unlock_talent(character_id: String, talent_id: String, cost: int) -> void:
 	save_profile()
 	show_talent_tree(character_id)
 
-func refund_talent(character_id: String, talent_id: String, cost: int) -> void:
-	var xp_key := "zombie_meta_xp" if character_id == "zombie" else "bat_meta_xp"
-	var talents_key := "zombie_talents" if character_id == "zombie" else "bat_talents"
-	var owned: Array = profile[talents_key]
-	var talent_index := owned.find(talent_id)
-	if talent_index < 0:
-		return
-	owned.remove_at(talent_index)
-	profile[talents_key] = owned
-	profile[xp_key] = int(profile[xp_key]) + cost
-	save_profile()
-	show_talent_tree(character_id)
-
-func _on_talent_node_gui_input(event: InputEvent, character_id: String, talent_id: String, cost: int) -> void:
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-		refund_talent(character_id, talent_id, cost)
-
 func build_talent_tree_screen(view_size: Vector2) -> void:
 	add_title("ДРЕВО ТАЛАНТОВ", 27)
 	var hero_row := HBoxContainer.new()
@@ -1502,10 +1479,8 @@ func build_talent_tree_screen(view_size: Vector2) -> void:
 	hero_row.add_child(bat_tab)
 	for tab in [zombie_tab, bat_tab]:
 		tab.add_theme_color_override("font_color", Color("edf0e3"))
-		var is_selected: bool = (tab == zombie_tab and talent_tree_character == "zombie") or (tab == bat_tab and talent_tree_character == "bat")
-		tab.add_theme_stylebox_override("normal", button_style(Color("202821") if is_selected else Color("29362f")))
-		tab.add_theme_stylebox_override("hover", button_style(Color("303a31") if is_selected else Color("3b4b3e")))
-		tab.add_theme_stylebox_override("pressed", button_style(Color("1b221c") if is_selected else Color("29362f")))
+		tab.add_theme_stylebox_override("normal", button_style(Color("29362f")))
+		tab.add_theme_stylebox_override("hover", button_style(Color("3b4b3e")))
 	var graph := Control.new()
 	graph.name = "TalentTreeGraph"
 	var graph_size := Vector2(maxf(500.0, minf(1100.0, view_size.x - 140.0)), maxf(240.0, minf(400.0, view_size.y - 230.0)))
@@ -1556,7 +1531,7 @@ func layout_talent_tree(graph: Control) -> void:
 	var is_unlocked: bool = profile[talents_key].has(talent_id)
 	var passive_name := "ГНИЮЩАЯ СТОЙКОСТЬ" if talent_tree_character == "zombie" else "ЭХО КРЫЛА"
 	var passive_cost := 100
-	add_talent_node(graph, center, Vector2(66, 66), "✦" if is_unlocked else "◇", is_unlocked, true, func(): unlock_talent(talent_tree_character, talent_id, passive_cost), talent_tree_character, talent_id, passive_cost)
+	add_talent_node(graph, center, Vector2(66, 66), "✦" if is_unlocked else "◇", is_unlocked, true, func(): unlock_talent(talent_tree_character, talent_id, passive_cost))
 	var core_label := Label.new()
 	core_label.text = passive_name
 	core_label.position = Vector2(center.x - 115.0, center.y + 38.0)
@@ -1576,7 +1551,7 @@ func layout_talent_tree(graph: Control) -> void:
 		node_label.add_theme_font_size_override("font_size", 9)
 		node_label.add_theme_color_override("font_color", Color("859184"))
 		graph.add_child(node_label)
-	var passive_effect := "Восстанавливает 1 HP каждые 12 секунд." if talent_tree_character == "zombie" else "15% шанс выпустить второй снаряд в ближайшего врага."
+	var passive_effect := "Восстанавливает 1 HP каждые 12 секунд." if talent_tree_character == "zombie" else "15% шанс: через 0,3 с атаковать второго по близости."
 	add_talent_info_window(graph, passive_name, passive_effect, is_unlocked, int(profile["zombie_meta_xp"] if talent_tree_character == "zombie" else profile["bat_meta_xp"]))
 
 func add_talent_link(parent: Control, from: Vector2, to: Vector2) -> void:
@@ -1589,7 +1564,7 @@ func add_talent_link(parent: Control, from: Vector2, to: Vector2) -> void:
 	line.rotation = direction.angle()
 	parent.add_child(line)
 
-func add_talent_node(parent: Control, center: Vector2, node_size: Vector2, title: String, unlocked: bool, is_core: bool, action: Callable, character_id := "", talent_id := "", cost := 0) -> void:
+func add_talent_node(parent: Control, center: Vector2, node_size: Vector2, title: String, unlocked: bool, is_core: bool, action: Callable) -> void:
 	var node := Button.new()
 	node.position = center - node_size * 0.5
 	node.size = node_size
@@ -1615,9 +1590,8 @@ func add_talent_node(parent: Control, center: Vector2, node_size: Vector2, title
 	node.add_theme_stylebox_override("disabled", normal)
 	node.add_theme_color_override("font_disabled_color", Color("a1aaa0"))
 	if is_core:
-		node.tooltip_text = "Открытый пассив · ПКМ — отказаться и вернуть %d мета-опыта" % cost if unlocked else "Открыть за %d мета-опыта" % cost
+		node.tooltip_text = "Открытый пассив" if unlocked else "Открыть за 100 мета-опыта"
 		node.pressed.connect(action)
-		node.gui_input.connect(_on_talent_node_gui_input.bind(character_id, talent_id, cost))
 	else:
 		node.disabled = true
 	parent.add_child(node)
@@ -1626,7 +1600,7 @@ func add_talent_info_window(graph: Control, passive_name: String, passive_effect
 	var info := PanelContainer.new()
 	info.name = "TalentInfoWindow"
 	info.position = Vector2(graph.size.x - 300.0, 12.0)
-	info.size = Vector2(296.0, 120.0)
+	info.size = Vector2(296.0, 104.0)
 	info.custom_minimum_size = info.size
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("1b211e", 0.97)
@@ -1647,7 +1621,7 @@ func add_talent_info_window(graph: Control, passive_name: String, passive_effect
 	title.add_theme_color_override("font_color", Color("e6ce85"))
 	info_box.add_child(title)
 	var details := Label.new()
-	details.text = "Эффект: %s\nМета-опыт: %d%s\nВраг +10 · босс +100%s" % [passive_effect, meta_xp, "" if unlocked else " / 100 до открытия", "\nПКМ по таланту — отказ и возврат 100" if unlocked else ""]
+	details.text = "Эффект: %s\nМета-опыт: %d%s\nВраг +10 · босс +100" % [passive_effect, meta_xp, "" if unlocked else " / 100 до открытия"]
 	details.add_theme_font_size_override("font_size", 9)
 	details.add_theme_color_override("font_color", Color("c4cbbd"))
 	info_box.add_child(details)
@@ -1673,11 +1647,6 @@ func claim_bat_achievement() -> void:
 func enter_arena() -> void:
 	for enemy in get_tree().get_nodes_in_group("enemies"):
 		if is_instance_valid(enemy): enemy.queue_free()
-	for orb in get_tree().get_nodes_in_group("experience_orbs"):
-		if is_instance_valid(orb): orb.queue_free()
-	for fire in fire_trails:
-		if is_instance_valid(fire): fire.queue_free()
-	fire_trails.clear()
 	for shot in bat_projectiles:
 		if is_instance_valid(shot.node): shot.node.queue_free()
 	bat_projectiles.clear()
@@ -1692,7 +1661,6 @@ func enter_arena() -> void:
 	character_level = 1
 	experience = 0
 	experience_to_next_level = 6
-	pending_level_choices = 0
 	level_choice_open = false
 	level_up_overlay.visible = false
 	current_round = 1
@@ -1752,7 +1720,6 @@ func button_style(color: Color) -> StyleBoxFlat:
 
 func _physics_process(delta: float) -> void:
 	update_blood_sprays(delta)
-	update_fire_trails(delta)
 	if screen != "game":
 		return
 	if level_choice_open:
@@ -1939,12 +1906,38 @@ func perform_bat_flap() -> void:
 func launch_small_bat() -> void:
 	var direction := -player.global_transform.basis.z.normalized()
 	launch_bat_projectile(direction)
-	if profile["bat_talents"].has("echo_followup") and round_rng.randf() < 0.15:
-		var target := find_enemy_nearby()
-		if is_instance_valid(target):
-			var follow_direction: Vector3 = target.global_position - (player.global_position + Vector3(0, 1.1, 0))
-			if follow_direction.length_squared() > 0.001:
-				launch_bat_projectile(follow_direction.normalized())
+	if not profile["bat_talents"].has("echo_followup") or round_rng.randf() >= 0.15:
+		return
+	await get_tree().create_timer(0.3).timeout
+	if screen != "game" or selected_character != "bat":
+		return
+	var target := find_bat_followup_target()
+	if not is_instance_valid(target):
+		return
+	var follow_direction: Vector3 = target.global_position + Vector3(0, 0.9, 0) - (player.global_position + Vector3(0, 1.1, 0))
+	if follow_direction.length_squared() > 0.001:
+		launch_bat_projectile(follow_direction.normalized())
+
+func find_bat_followup_target() -> Node3D:
+	var nearest: Node3D
+	var second_nearest: Node3D
+	var nearest_distance := INF
+	var second_distance := INF
+	for candidate in get_tree().get_nodes_in_group("enemies"):
+		if not (candidate is Node3D) or not is_instance_valid(candidate) or candidate.is_queued_for_deletion():
+			continue
+		var distance: float = player.global_position.distance_to(candidate.global_position)
+		if distance > 23.0:
+			continue
+		if distance < nearest_distance:
+			second_nearest = nearest
+			second_distance = nearest_distance
+			nearest = candidate
+			nearest_distance = distance
+		elif distance < second_distance:
+			second_nearest = candidate
+			second_distance = distance
+	return second_nearest if is_instance_valid(second_nearest) else nearest
 
 func launch_bat_projectile(direction: Vector3) -> void:
 	var projectile := Node3D.new()
@@ -2104,29 +2097,13 @@ func spawn_edge_position(min_distance: float) -> Vector3:
 	return Vector3(-player_dir.x * 23.0, 0, -player_dir.y * 23.0) if selected_map == "forest" else Vector3(-player_dir.x * 27.0, 0, -player_dir.y * 27.0)
 
 func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) -> void:
-	var is_miniboss := not use_slingshot and not is_debug_spawn and round_rng.randf() < 0.30
 	var enemy := CharacterBody3D.new()
-	enemy.name = "SlingshotPeasant" if use_slingshot else ("DemonForkMiniBoss" if is_miniboss else "ShortPitchforkPeasant")
+	enemy.name = "SlingshotPeasant" if use_slingshot else "ShortPitchforkPeasant"
 	enemy.add_to_group("enemies")
 	enemy.add_to_group("peasants")
-	if is_miniboss:
-		enemy.add_to_group("mini_boss")
-		enemy.add_to_group("mini_bosses")
 	if use_slingshot:
 		enemy.add_to_group("slingshot_peasants")
-	var health := 4 if is_miniboss else 2
-	var rare_trait: String = String(["speed", "resurrection", "fire"][round_rng.randi_range(0, 2)]) if is_miniboss else ""
-	enemy.set_meta("health", health)
-	enemy.set_meta("max_health", health)
-	enemy.set_meta("experience_tier", "mini_boss" if is_miniboss else "common")
-	enemy.set_meta("experience_value", 5 if is_miniboss else 1)
-	enemy.set_meta("is_miniboss", is_miniboss)
-	enemy.set_meta("rare_trait", rare_trait)
-	enemy.set_meta("resurrected", false)
-	enemy.set_meta("contact_damage", 2 if is_miniboss else 1)
-	enemy.set_meta("move_speed_multiplier", 1.5 if rare_trait == "speed" else 1.0)
-	enemy.set_meta("attack_interval", 0.82 if rare_trait == "speed" else 1.25)
-	enemy.set_meta("fire_trail_clock", 0.0)
+	enemy.set_meta("health", 2)
 	enemy.set_meta("attack_clock", round_rng.randf_range(0.2, 0.8))
 	enemy.set_meta("is_slingshot", use_slingshot)
 	enemy.set_meta("debug_spawn", is_debug_spawn)
@@ -2138,26 +2115,24 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 	body_shape.shape = capsule
 	body_shape.position.y = 0.77
 	enemy.add_child(body_shape)
-	make_peasant_variant(enemy, 2, use_slingshot, is_miniboss, rare_trait)
-	if is_miniboss:
-		enemy.scale = Vector3.ONE * 1.15
+	make_peasant_variant(enemy, 2, use_slingshot)
 	enemy.position = spawn_edge_position(18.0)
 	add_child(enemy)
 
-func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = false, is_miniboss: bool = false, rare_trait: String = "") -> void:
+func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = false) -> void:
 	# Three readable design directions: 0) broad smock, 1) hooded reaper,
 	# 2) compact field worker with vest. Variant 2 is selected for clear limbs/weapon.
 	var shirt_colors := [Color("806246"), Color("514956"), Color("7a6342")]
 	var trouser_colors := [Color("3b3028"), Color("292b36"), Color("39332c")]
-	var shirt := material(Color("261a2c") if is_miniboss else shirt_colors[variant])
-	var pants := material(Color("19151f") if is_miniboss else trouser_colors[variant])
-	var vest := material(Color("351d32") if is_miniboss else Color("35443a"))
-	var skin := material(Color("493747") if is_miniboss else Color("bb865e"))
-	var straw := material(Color("39202c") if is_miniboss else Color("c7a350"))
-	var straw_shadow := material(Color("170f1c") if is_miniboss else Color("8a6b36"))
-	var boot := material(Color("17131a") if is_miniboss else Color("302721"))
-	var shaft := material(Color("3b2633") if is_miniboss else Color("68452b"))
-	var iron := material(Color("8c4052") if is_miniboss else Color("aaa999"), 0.42)
+	var shirt := material(shirt_colors[variant])
+	var pants := material(trouser_colors[variant])
+	var vest := material(Color("35443a"))
+	var skin := material(Color("bb865e"))
+	var straw := material(Color("c7a350"))
+	var straw_shadow := material(Color("8a6b36"))
+	var boot := material(Color("302721"))
+	var shaft := material(Color("68452b"))
+	var iron := material(Color("aaa999"), 0.42)
 	# Short proportions: boots, tapered trousers, compact shirt, neck and head.
 	add_capsule(parent, Vector3(-0.13, 0.27, 0), 0.105, 0.46, pants)
 	add_capsule(parent, Vector3(0.13, 0.27, 0), 0.105, 0.46, pants)
@@ -2171,26 +2146,6 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 	add_ball(parent, Vector3(0, 1.48, -0.20), Vector3(0.18, 0.07, 0.06), material(Color("453328")))
 	add_ball(parent, Vector3(-0.10, 1.42, -0.221), Vector3(0.035, 0.035, 0.025), material(Color("211c19")))
 	add_ball(parent, Vector3(0.10, 1.42, -0.221), Vector3(0.035, 0.035, 0.025), material(Color("211c19")))
-	if is_miniboss:
-		var horn_mat := material(Color("9c314d"), 0.45, true)
-		var left_horn := add_capsule(parent, Vector3(-0.36, 1.68, 0.02), 0.045, 0.30, horn_mat)
-		left_horn.rotation.z = deg_to_rad(28.0)
-		var right_horn := add_capsule(parent, Vector3(0.36, 1.68, 0.02), 0.045, 0.30, horn_mat)
-		right_horn.rotation.z = deg_to_rad(-28.0)
-		var eye_glow := material(Color("ff3b64"), 0.25, true)
-		add_ball(parent, Vector3(-0.095, 1.42, -0.245), Vector3(0.045, 0.045, 0.025), eye_glow)
-		add_ball(parent, Vector3(0.095, 1.42, -0.245), Vector3(0.045, 0.045, 0.025), eye_glow)
-		var ability_label := Label3D.new()
-		ability_label.name = "MiniBossAbilityLabel"
-		ability_label.text = "СКОРОСТЬ" if rare_trait == "speed" else ("ВОСКРЕШЕНИЕ" if rare_trait == "resurrection" else "ПОЖАР")
-		ability_label.position = Vector3(0, 2.08, 0)
-		ability_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		ability_label.font_size = 30
-		ability_label.pixel_size = 0.006
-		ability_label.outline_size = 6
-		ability_label.outline_modulate = Color("100d14")
-		ability_label.modulate = Color("82e8ff") if rare_trait == "speed" else (Color("d58aff") if rare_trait == "resurrection" else Color("ff9a42"))
-		parent.add_child(ability_label)
 	# Straw hat has a broad brim, raised crown, woven band and small stitch marks.
 	add_ball(parent, Vector3(0, 1.59, 0), Vector3(0.42, 0.075, 0.34), straw)
 	add_ball(parent, Vector3(0, 1.69, 0.015), Vector3(0.27, 0.15, 0.24), straw)
@@ -2264,9 +2219,6 @@ func update_peasants(delta: float) -> void:
 	if screen != "game": return
 	for enemy in get_tree().get_nodes_in_group("peasants"):
 		if not is_instance_valid(enemy): continue
-		if bool(enemy.get_meta("resurrection_animating", false)):
-			enemy.velocity = Vector3.ZERO
-			continue
 		var knockback_time := float(enemy.get_meta("knockback_time", 0.0))
 		if knockback_time > 0.0:
 			var impulse: Vector3 = enemy.get_meta("knockback_velocity", Vector3.ZERO)
@@ -2285,91 +2237,17 @@ func update_peasants(delta: float) -> void:
 			continue
 		if distance > 1.4:
 			var overtime_speedup := 1.0 + maxf(0.0, round_elapsed - 60.0) * 0.10 if current_round == 1 else 1.0
-			var rare_speed := float(enemy.get_meta("move_speed_multiplier", 1.0))
-			enemy.velocity = toward.normalized() * 3.0 * overtime_speedup * rare_speed
+			enemy.velocity = toward.normalized() * 3.0 * overtime_speedup
 		else:
 			enemy.velocity = Vector3.ZERO
 			var attack_clock := float(enemy.get_meta("attack_clock")) - delta
 			if attack_clock <= 0.0:
-				damage_player(int(enemy.get_meta("contact_damage", 1)))
-				attack_clock = float(enemy.get_meta("attack_interval", 1.25))
+				damage_player(1)
+				attack_clock = 1.25
 				enemy.set_meta("attack_clock", attack_clock)
 			else: enemy.set_meta("attack_clock", attack_clock)
 		enemy.move_and_slide()
-		update_miniboss_fire_trail(enemy, delta)
 	if player_health <= 0: finish_run(false)
-
-func update_miniboss_fire_trail(enemy: CharacterBody3D, delta: float) -> void:
-	if not bool(enemy.get_meta("is_miniboss", false)) or String(enemy.get_meta("rare_trait", "")) != "fire":
-		return
-	if enemy.velocity.length() < 0.8:
-		return
-	var fire_clock := float(enemy.get_meta("fire_trail_clock", 0.0)) + delta
-	if fire_clock >= 0.5:
-		fire_clock = 0.0
-		var behind := enemy.global_position + enemy.global_transform.basis.z * 0.75
-		spawn_miniboss_fire_trail(behind)
-	enemy.set_meta("fire_trail_clock", fire_clock)
-
-func spawn_miniboss_fire_trail(at: Vector3) -> void:
-	var fire := Area3D.new()
-	fire.name = "DemonFireTrail"
-	fire.collision_layer = 0
-	fire.collision_mask = 1
-	fire.set_meta("age", 0.0)
-	fire.set_meta("hit_player", false)
-	var shape_node := CollisionShape3D.new()
-	var fire_shape := BoxShape3D.new()
-	fire_shape.size = Vector3(0.95, 0.35, 0.95)
-	shape_node.shape = fire_shape
-	shape_node.position.y = 0.16
-	fire.add_child(shape_node)
-	var fire_colors := [Color("ff3929"), Color("ff7a24"), Color("ffd447"), Color("e53a28")]
-	for i in range(4):
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.015
-		cone.bottom_radius = round_rng.randf_range(0.12, 0.19)
-		cone.height = round_rng.randf_range(0.42, 0.68)
-		var flame := MeshInstance3D.new()
-		flame.mesh = cone
-		flame.material_override = material(fire_colors[i], 0.35, true)
-		flame.position = Vector3(round_rng.randf_range(-0.3, 0.3), cone.height * 0.36, round_rng.randf_range(-0.3, 0.3))
-		flame.scale = Vector3.ONE * round_rng.randf_range(0.75, 1.15)
-		flame.rotation.z = deg_to_rad(round_rng.randf_range(-16.0, 16.0))
-		flame.set_meta("base_scale", flame.scale)
-		flame.set_meta("phase", round_rng.randf_range(0.0, TAU))
-		fire.add_child(flame)
-	add_child(fire)
-	fire.global_position = Vector3(at.x, 0.0, at.z)
-	fire.body_entered.connect(_on_miniboss_fire_body_entered.bind(fire))
-	fire_trails.append(fire)
-
-func _on_miniboss_fire_body_entered(body: Node3D, fire: Area3D) -> void:
-	if screen != "game" or body != player or not is_instance_valid(fire) or bool(fire.get_meta("hit_player", false)):
-		return
-	fire.set_meta("hit_player", true)
-	damage_player(1)
-
-func update_fire_trails(delta: float) -> void:
-	for i in range(fire_trails.size() - 1, -1, -1):
-		var fire := fire_trails[i]
-		if not is_instance_valid(fire):
-			fire_trails.remove_at(i)
-			continue
-		var age := float(fire.get_meta("age", 0.0)) + delta
-		fire.set_meta("age", age)
-		for child in fire.get_children():
-			if not (child is MeshInstance3D): continue
-			var flame := child as MeshInstance3D
-			var phase := float(flame.get_meta("phase", 0.0)) + delta * 9.0
-			flame.set_meta("phase", phase)
-			var base_scale: Vector3 = flame.get_meta("base_scale", Vector3.ONE)
-			var pulse := 0.84 + sin(phase) * 0.16
-			flame.scale = Vector3(base_scale.x * pulse, base_scale.y * (0.78 + sin(phase + 0.8) * 0.22), base_scale.z * pulse)
-			flame.rotation.y += delta * 2.8
-		if age >= 10.0:
-			fire.queue_free()
-			fire_trails.remove_at(i)
 
 func update_slingshot_peasant(enemy: CharacterBody3D, toward: Vector3, distance: float, delta: float) -> void:
 	var direction := toward.normalized() if distance > 0.001 else Vector3.FORWARD
@@ -2460,7 +2338,6 @@ func _on_stone_projectile_body_entered(body: Node3D, rock: Area3D) -> void:
 
 func damage_enemy(target: Node, amount: int) -> void:
 	if not is_instance_valid(target): return
-	if bool(target.get_meta("resurrection_animating", false)): return
 	if target.is_in_group("enemies"):
 		show_enemy_hit_feedback(target)
 	if target.is_in_group("peasants"):
@@ -2474,91 +2351,19 @@ func damage_enemy(target: Node, amount: int) -> void:
 		boss_health = maxi(0, boss_health - amount)
 		if boss_health <= 0:
 			award_meta_experience(selected_character, 100)
-			spawn_experience_orb(target.global_position, 30, "main_boss")
 			finish_run(true)
 		return
 	var hp := int(target.get_meta("health", 2)) - amount
 	target.set_meta("health", hp)
 	if hp <= 0:
-		if bool(target.get_meta("is_miniboss", false)) and String(target.get_meta("rare_trait", "")) == "resurrection" and not bool(target.get_meta("resurrected", false)):
-			target.set_meta("resurrected", true)
-			target.set_meta("health", int(target.get_meta("max_health", 4)))
-			target.set_meta("attack_clock", 0.45)
-			target.set_meta("knockback_time", 0.0)
-			animate_miniboss_resurrection(target as CharacterBody3D)
-			return
 		if not bool(target.get_meta("debug_spawn", false)):
 			round_kills += 1
 		award_meta_experience(selected_character, 10)
-		var orb_tier := String(target.get_meta("experience_tier", experience_tier_for_enemy(target)))
-		var orb_value := int(target.get_meta("experience_value", experience_for_tier(orb_tier)))
-		spawn_experience_orb(target.global_position, orb_value, orb_tier)
+		spawn_experience_orb(target.global_position)
 		register_enemy_defeated(selected_map)
 		target.remove_from_group("peasants")
 		target.remove_from_group("enemies")
 		target.queue_free()
-
-func animate_miniboss_resurrection(enemy: CharacterBody3D) -> void:
-	if not is_instance_valid(enemy): return
-	enemy.set_meta("resurrection_animating", true)
-	enemy.velocity = Vector3.ZERO
-	var original_position := enemy.position
-	var original_scale := enemy.scale
-	var body_shape := enemy.get_child(0) as CollisionShape3D
-	if body_shape != null:
-		body_shape.set_deferred("disabled", true)
-	var grave := Node3D.new()
-	grave.name = "DemonGraveMarker"
-	var stone := material(Color("55525d"), 0.95)
-	var edge := material(Color("827a83"), 0.9)
-	add_box(grave, Vector3(0, 0.57, -0.42), Vector3(0.70, 0.95, 0.20), stone)
-	add_ball(grave, Vector3(0, 1.00, -0.42), Vector3(0.70, 0.30, 0.20), stone)
-	add_box(grave, Vector3(0, 0.08, -0.42), Vector3(0.94, 0.16, 0.34), edge)
-	add_box(grave, Vector3(0, 0.70, -0.535), Vector3(0.09, 0.58, 0.045), edge)
-	add_box(grave, Vector3(0, 0.76, -0.535), Vector3(0.36, 0.09, 0.045), edge)
-	add_child(grave)
-	var grave_position := enemy.global_position + Vector3(0, -0.55, 0)
-	grave.global_position = grave_position
-	grave.scale = Vector3(0.08, 0.08, 0.08)
-	var tween := create_tween()
-	tween.set_parallel(true)
-	tween.tween_property(grave, "global_position", enemy.global_position, 0.34).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tween.tween_property(grave, "scale", Vector3.ONE, 0.34).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tween.tween_property(enemy, "position:y", original_position.y - 1.15, 0.42).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
-	tween.tween_property(enemy, "scale", original_scale * 0.16, 0.42).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
-	tween.set_parallel(false)
-	tween.tween_interval(0.28)
-	tween.tween_callback(spawn_resurrection_sparks.bind(enemy.global_position + Vector3(0, 0.35, 0)))
-	tween.set_parallel(true)
-	tween.tween_property(enemy, "position", original_position, 0.62).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tween.tween_property(enemy, "scale", original_scale, 0.62).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tween.tween_property(grave, "rotation:y", deg_to_rad(13.0), 0.62).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	tween.set_parallel(false)
-	tween.tween_property(grave, "scale", Vector3.ZERO, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
-	tween.tween_callback(func():
-		if is_instance_valid(enemy):
-			enemy.set_meta("resurrection_animating", false)
-			if body_shape != null and is_instance_valid(body_shape): body_shape.set_deferred("disabled", false)
-		if is_instance_valid(grave): grave.queue_free()
-	)
-
-func spawn_resurrection_sparks(at: Vector3) -> void:
-	var spark_mesh := SphereMesh.new()
-	spark_mesh.radius = 0.07
-	spark_mesh.height = 0.14
-	for i in range(9):
-		var spark := MeshInstance3D.new()
-		spark.mesh = spark_mesh
-		spark.material_override = material(Color("d36bff") if i % 2 == 0 else Color("ff72bf"), 0.25, true)
-		add_child(spark)
-		spark.global_position = at
-		var offset := Vector3(round_rng.randf_range(-0.75, 0.75), round_rng.randf_range(0.45, 1.5), round_rng.randf_range(-0.75, 0.75))
-		var burst := create_tween()
-		burst.set_parallel(true)
-		burst.tween_property(spark, "global_position", at + offset, 0.55).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		burst.tween_property(spark, "scale", Vector3.ZERO, 0.55).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
-		burst.set_parallel(false)
-		burst.tween_callback(spark.queue_free)
 
 func show_enemy_hit_feedback(target: Node3D) -> void:
 	if not is_instance_valid(target) or not target.is_inside_tree(): return
@@ -2585,16 +2390,10 @@ func show_enemy_hit_feedback(target: Node3D) -> void:
 		var velocity := Vector3(round_rng.randf_range(-2.2, 2.2), round_rng.randf_range(0.7, 2.4), round_rng.randf_range(-2.2, 2.2))
 		blood_sprays.append({"node": speck, "velocity": velocity, "life": round_rng.randf_range(0.25, 0.42)})
 
-func spawn_experience_orb(at: Vector3, amount: int = 1, tier: String = "common") -> void:
-	if amount <= 0:
-		return
+func spawn_experience_orb(at: Vector3) -> void:
 	var orb := Area3D.new()
 	orb.name = "ExperienceOrb"
 	orb.add_to_group("experience_orbs")
-	orb.set_meta("experience_value", amount)
-	orb.set_meta("experience_tier", tier)
-	orb.set_meta("orb_age", 0.0)
-	orb.set_meta("collected", false)
 	orb.collision_layer = 0
 	orb.collision_mask = 1
 	var orb_shape_node := CollisionShape3D.new()
@@ -2607,127 +2406,30 @@ func spawn_experience_orb(at: Vector3, amount: int = 1, tier: String = "common")
 	sphere.radius = 0.22
 	sphere.height = 0.44
 	orb_mesh.mesh = sphere
-	orb_mesh.name = "OrbMesh"
+	orb_mesh.material_override = material(Color("69b8ff"), 0.3, true)
 	orb.add_child(orb_mesh)
 	orb.position = at + Vector3(0, 0.42, 0)
 	add_child(orb)
-	update_experience_orb_visual(orb)
 	orb.body_entered.connect(_on_experience_orb_body_entered.bind(orb))
 
 func _on_experience_orb_body_entered(body: Node3D, orb: Area3D) -> void:
-	if body != player or not is_instance_valid(orb) or bool(orb.get_meta("collected", false)): return
-	orb.set_meta("collected", true)
+	if body != player or not is_instance_valid(orb): return
 	orb.remove_from_group("experience_orbs")
 	orb.queue_free()
-	award_experience(int(orb.get_meta("experience_value", 1)))
+	award_experience(1)
 
 func update_experience_orbs(delta: float) -> void:
-	var orbs := get_tree().get_nodes_in_group("experience_orbs")
-	for orb in orbs:
+	for orb in get_tree().get_nodes_in_group("experience_orbs"):
 		if not is_instance_valid(orb) or orb.is_queued_for_deletion(): continue
-		orb.set_meta("orb_age", float(orb.get_meta("orb_age", 0.0)) + delta)
-		if orb.has_meta("merge_partner"):
-			update_experience_orb_merge_motion(orb, delta)
-			continue
-		if float(orb.get_meta("orb_age", 0.0)) >= 4.0:
-			for nearby in orbs:
-				if nearby == orb or not is_instance_valid(nearby) or nearby.is_queued_for_deletion(): continue
-				if nearby.has_meta("merge_partner"): continue
-				if float(nearby.get_meta("orb_age", 0.0)) < 4.0: continue
-				if orb.global_position.distance_to(nearby.global_position) <= 3.5:
-					orb.set_meta("merge_partner", nearby)
-					nearby.set_meta("merge_partner", orb)
-					break
-		if orb.has_meta("merge_partner"):
-			update_experience_orb_merge_motion(orb, delta)
-			continue
 		var toward: Vector3 = player.global_position + Vector3(0, 0.55, 0) - orb.global_position
 		var distance := toward.length()
 		if distance <= 0.65:
 			_on_experience_orb_body_entered(player, orb)
 			continue
-		if distance < 3.5:
-			var strength := 1.0 - distance / 3.5
-			var speed := lerpf(0.45, 3.2, strength * strength)
+		if distance < 6.0:
+			var strength := 1.0 - distance / 6.0
+			var speed := lerpf(1.5, 13.0, strength * strength)
 			orb.global_position += toward.normalized() * speed * delta
-
-func update_experience_orb_merge_motion(orb: Area3D, delta: float) -> void:
-	var partner := orb.get_meta("merge_partner") as Area3D
-	if not is_instance_valid(partner) or partner.is_queued_for_deletion():
-		orb.remove_meta("merge_partner")
-		return
-	var distance := orb.global_position.distance_to(partner.global_position)
-	if distance <= 0.12:
-		merge_experience_orbs(orb, partner)
-		return
-	var midpoint := (orb.global_position + partner.global_position) * 0.5
-	var move_distance := minf(4.5 * delta, distance * 0.5)
-	orb.global_position = orb.global_position.move_toward(midpoint, move_distance)
-
-func merge_experience_orbs(orb: Area3D, nearby: Area3D) -> void:
-	var total := int(orb.get_meta("experience_value", 1)) + int(nearby.get_meta("experience_value", 1))
-	orb.set_meta("experience_value", total)
-	orb.set_meta("experience_tier", experience_tier_for_value(total))
-	if orb.has_meta("merge_partner"):
-		orb.remove_meta("merge_partner")
-	if nearby.has_meta("merge_partner"):
-		nearby.remove_meta("merge_partner")
-	nearby.set_meta("collected", true)
-	nearby.remove_from_group("experience_orbs")
-	nearby.queue_free()
-	update_experience_orb_visual(orb)
-
-func update_experience_orb_visual(orb: Area3D) -> void:
-	var amount := int(orb.get_meta("experience_value", 1))
-	var tier := experience_tier_for_value(amount)
-	var size_scale := experience_orb_size_scale(amount)
-	orb.set_meta("experience_tier", tier)
-	var orb_mesh := orb.get_node_or_null("OrbMesh") as MeshInstance3D
-	if orb_mesh != null:
-		orb_mesh.scale = Vector3.ONE * size_scale
-		orb_mesh.material_override = material(experience_tier_color(tier), 0.3, true)
-	var shape_node := orb.get_child(0) as CollisionShape3D
-	if shape_node != null and shape_node.shape is SphereShape3D:
-		(shape_node.shape as SphereShape3D).radius = maxf(0.30, 0.48 * size_scale)
-
-func experience_tier_for_value(amount: int) -> String:
-	if amount >= 30: return "main_boss"
-	if amount >= 12: return "boss"
-	if amount >= 5: return "mini_boss"
-	return "common"
-
-func experience_orb_size_scale(amount: int) -> float:
-	var common_size := 0.33
-	var red_size := common_size * 5.0
-	var purple_size := red_size * 1.3
-	var yellow_size := purple_size * 1.3
-	if amount <= 5:
-		return common_size * maxi(1, amount)
-	if amount <= 12:
-		return lerpf(red_size, purple_size, float(amount - 5) / 7.0)
-	if amount <= 30:
-		return lerpf(purple_size, yellow_size, float(amount - 12) / 18.0)
-	return yellow_size
-
-func experience_tier_color(tier: String) -> Color:
-	match tier:
-		"mini_boss": return Color("f0444c")
-		"boss": return Color("a64dff")
-		"main_boss": return Color("ffd447")
-		_: return Color("69b8ff")
-
-func experience_for_tier(tier: String) -> int:
-	match tier:
-		"mini_boss": return 5
-		"boss": return 12
-		"main_boss": return 30
-		_: return 1
-
-func experience_tier_for_enemy(target: Node) -> String:
-	if target.is_in_group("main_boss"): return "main_boss"
-	if target.is_in_group("boss"): return "boss"
-	if target.is_in_group("mini_boss"): return "mini_boss"
-	return "common"
 
 func poll_active_claw_collisions() -> void:
 	for claw in [left_claw, right_claw]:
@@ -2747,15 +2449,11 @@ func poll_active_claw_collisions() -> void:
 				hit_enemy(collider, claw, swing_serial)
 
 func award_experience(amount: int) -> void:
-	if amount <= 0:
-		return
 	experience += amount
-	while experience >= experience_to_next_level:
+	if experience >= experience_to_next_level:
 		experience -= experience_to_next_level
 		character_level += 1
 		experience_to_next_level = 6 + (character_level - 1) * 3
-		pending_level_choices += 1
-	if pending_level_choices > 0 and not level_choice_open:
 		open_level_up_choice()
 
 func spawn_boss() -> void:
@@ -2763,7 +2461,6 @@ func spawn_boss() -> void:
 	pig.name = "CrownedBoarBoss"
 	pig.add_to_group("enemies")
 	pig.add_to_group("boss")
-	pig.add_to_group("main_boss")
 	var shape_node := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
 	shape.radius = 1.15

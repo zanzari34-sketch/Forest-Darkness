@@ -23,6 +23,7 @@ Open this folder in the Godot Project Manager, then run `main.tscn` (F6) or the 
 ## Current play and debug controls
 
 - Kill: +10 persistent meta XP for the selected hero. Boss: +100. The center passive costs 100 XP to unlock.
+- Bat passive: 15% chance to fire a follow-up projectile 0.3 seconds after the main shot, aimed at the second-closest enemy when available.
 - Round 2 guarantees two pitchfork peasants and one slingshot peasant. Round 3 keeps slingshot peasants to at most one quarter of spawns.
 - `Esc` opens the pause menu; **Сдаться и сохранить мета-опыт** ends the run and keeps earned profile XP.
 - `F1` opens the developer panel. It can grant meta XP, spawn enemies or the boss, toggle invulnerability, and grant a run level.
