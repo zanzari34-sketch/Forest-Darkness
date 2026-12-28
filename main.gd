@@ -21,6 +21,8 @@ const DOG_MODEL_VARIANT := 3
 const PITCHFORK_ATTACK_VARIANT := 1
 const DOG_CHASE_SPEED := 6.2
 const DOG_BITE_RANGE := 1.55
+const DIFFICULTY_IDS := ["normal", "hard", "impossible", "torment"]
+const DIFFICULTY_NAMES := {"normal": "ОБЫЧНАЯ", "hard": "СЛОЖНАЯ", "impossible": "НЕВОЗМОЖНАЯ", "torment": "ИСТЯЗАНИЕ"}
 
 var player: CharacterBody3D
 var camera: Camera3D
@@ -57,7 +59,8 @@ var boss_health_label: Label
 var boss_health_bar: ProgressBar
 var selected_character := "zombie"
 var selected_map := "forest"
-var profile := {"forest_kills": 0, "bat_achievement_ready": false, "bat_unlocked": false, "zombie_meta_xp": 0, "bat_meta_xp": 0, "zombie_talents": [], "bat_talents": [], "talent_schema": 1}
+var profile := {"forest_kills": 0, "bat_achievement_ready": false, "bat_unlocked": false, "normal_completed": false, "selected_difficulty": "normal", "zombie_meta_xp": 0, "bat_meta_xp": 0, "zombie_talents": [], "bat_talents": [], "talent_schema": 1}
+var selected_difficulty := "normal"
 var player_health := 10
 var player_max_health := 10
 var character_level := 1
@@ -101,7 +104,10 @@ var round_rng := RandomNumberGenerator.new()
 var boss: CharacterBody3D
 var boss_health := 20
 var boss_max_health := 20
+<<<<<<< HEAD
 var boss_title := "КОРОЛЕВСКИЙ ВЕПРЬ"
+=======
+>>>>>>> a7657eec1460f528c3badccf44e78ab9df7086d0
 var boss_state := ""
 var boss_state_timer := 0.0
 var boss_contact_cooldown := 0.0
@@ -1249,9 +1255,11 @@ func show_screen(which: String) -> void:
 			add_label("Наведи на картинку для предпросмотра", 14, Color("aeb6a7"))
 			add_spacer(12)
 			add_map_cards()
-			add_spacer(12)
+			add_spacer(8)
+			add_difficulty_selector()
+			add_spacer(8)
 			var map_name := "Готический лес" if selected_map == "forest" else "Песчаные барханы"
-			add_button("Начать: " + map_name, func(): enter_arena())
+			add_button("Начать · " + String(DIFFICULTY_NAMES[selected_difficulty]) + " · " + map_name, func(): enter_arena())
 			add_button("Назад", func(): show_screen("character"))
 			hint.text = ""
 		"achievements":
@@ -1443,6 +1451,81 @@ func choose_map(map_id: String) -> void:
 	set_map_preview(map_id)
 	show_screen("map")
 
+func add_difficulty_selector() -> void:
+	add_label("СЛОЖНОСТЬ", 14, Color("c4caa9"))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_child(row)
+	var button_group := ButtonGroup.new()
+	for difficulty_id in DIFFICULTY_IDS:
+		var button := Button.new()
+		button.toggle_mode = true
+		button.button_group = button_group
+		button.text = DIFFICULTY_NAMES[difficulty_id]
+		if not is_difficulty_unlocked(difficulty_id):
+			button.text += " · ЗАКР."
+		button.disabled = not is_difficulty_unlocked(difficulty_id)
+		button.button_pressed = difficulty_id == selected_difficulty
+		button.custom_minimum_size = Vector2(0, 40)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.add_theme_font_size_override("font_size", 11)
+		button.add_theme_color_override("font_color", Color("edf0e3"))
+		button.add_theme_stylebox_override("normal", button_style(Color("29362f")))
+		button.add_theme_stylebox_override("hover", button_style(Color("3b4b3e")))
+		button.add_theme_stylebox_override("pressed", button_style(Color("566347")))
+		button.pressed.connect(_on_difficulty_selected.bind(difficulty_id))
+		row.add_child(button)
+	var unlock_hint := "Все сложности открыты." if bool(profile.get("normal_completed", false)) else "Пройди обычную сложность, чтобы открыть остальные."
+	add_label(unlock_hint, 12, Color("aeb6a7"))
+
+func _on_difficulty_selected(difficulty_id: String) -> void:
+	if not is_difficulty_unlocked(difficulty_id):
+		return
+	selected_difficulty = difficulty_id
+	profile["selected_difficulty"] = difficulty_id
+	save_profile()
+	show_screen("map")
+
+func is_difficulty_unlocked(difficulty_id: String) -> bool:
+	return difficulty_id == "normal" or bool(profile.get("normal_completed", false))
+
+func difficulty_rank() -> int:
+	return DIFFICULTY_IDS.find(selected_difficulty) if DIFFICULTY_IDS.has(selected_difficulty) else 0
+
+func enemy_count_multiplier() -> float:
+	match selected_difficulty:
+		"hard": return 1.5
+		"impossible": return 2.0
+		"torment": return 2.5
+		_: return 1.0
+
+func enemy_health_multiplier() -> float:
+	match selected_difficulty:
+		"hard": return 1.35
+		"impossible": return 1.75
+		"torment": return 2.25
+		_: return 1.0
+
+func enemy_speed_multiplier() -> float:
+	match selected_difficulty:
+		"hard": return 1.20
+		"impossible": return 1.40
+		"torment": return 1.60
+		_: return 1.0
+
+func scaled_enemy_health(base_health: int) -> int:
+	return maxi(1, ceili(float(base_health) * enemy_health_multiplier()))
+
+func scaled_enemy_damage(base_damage: int) -> int:
+	return base_damage + difficulty_rank()
+
+func round_enemy_quota(round_number: int) -> int:
+	if round_number < 1 or round_number > 3:
+		return 0
+	var base_quotas := [0, 20, 3, 30]
+	return ceili(float(base_quotas[round_number]) * enemy_count_multiplier())
+
 func select_character(character_id: String) -> void:
 	if character_id == "bat" and not bool(profile["bat_unlocked"]):
 		return
@@ -1476,6 +1559,10 @@ func load_profile() -> void:
 		profile["forest_kills"] = int(parsed.get("forest_kills", 0))
 		profile["bat_achievement_ready"] = bool(parsed.get("bat_achievement_ready", false))
 		profile["bat_unlocked"] = bool(parsed.get("bat_unlocked", false))
+		profile["normal_completed"] = bool(parsed.get("normal_completed", false))
+		var stored_difficulty := String(parsed.get("selected_difficulty", "normal"))
+		selected_difficulty = stored_difficulty if DIFFICULTY_IDS.has(stored_difficulty) and (stored_difficulty == "normal" or bool(profile["normal_completed"])) else "normal"
+		profile["selected_difficulty"] = selected_difficulty
 		profile["zombie_meta_xp"] = int(parsed.get("zombie_meta_xp", 0))
 		profile["bat_meta_xp"] = int(parsed.get("bat_meta_xp", 0))
 		var zombie_talents: Array = parsed.get("zombie_talents", []) if parsed.get("zombie_talents", []) is Array else []
@@ -2256,7 +2343,8 @@ func update_hud() -> void:
 	xp_bar.max_value = experience_to_next_level
 	xp_bar.value = experience
 	if current_round <= 3:
-		var quota: int = [0, 20, 3, 30][current_round]
+		var quota := round_enemy_quota(current_round)
+		var difficulty_label := String(DIFFICULTY_NAMES[selected_difficulty])
 		var clock_text := ""
 		if current_round == 1:
 			if round_elapsed < 60.0:
@@ -2265,31 +2353,35 @@ func update_hud() -> void:
 			else:
 				var overtime := round_elapsed - 60.0
 				clock_text = " · ПЕРЕРАБОТКА +%dс · x%.1f" % [int(overtime), 1.0 + overtime * 0.10]
-		round_label.text = "Раунд %d · %d / %d%s" % [current_round, round_kills, quota, clock_text]
+		round_label.text = "%s · Раунд %d · %d / %d%s" % [difficulty_label, current_round, round_kills, quota, clock_text]
 	else:
-		round_label.text = "Босс-волна"
+		round_label.text = "%s · Босс-волна" % String(DIFFICULTY_NAMES[selected_difficulty])
 	boss_panel.visible = is_instance_valid(boss)
 	if is_instance_valid(boss):
+<<<<<<< HEAD
 		boss_health_label.text = "%s · %d / %d" % [boss_title, boss_health, boss_max_health]
+=======
+		boss_health_label.text = "КОРОЛЕВСКИЙ ВЕПРЬ · %d / %d" % [boss_health, boss_max_health]
+>>>>>>> a7657eec1460f528c3badccf44e78ab9df7086d0
 		boss_health_bar.max_value = boss_max_health
 		boss_health_bar.value = boss_health
 
 func update_waves(delta: float) -> void:
 	if current_round < 1 or current_round > 3 or is_instance_valid(boss): return
-	var quotas := [0, 20, 3, 30]
 	var durations := [0.0, 60.0, 0.0, 0.0]
-	var quota: int = quotas[current_round]
+	var quota := round_enemy_quota(current_round)
 	if current_round == 1: round_elapsed += delta
 	round_spawn_clock -= delta
 	if round_spawned < quota and round_spawn_clock <= 0.0:
-		var use_slingshot := current_round == 2 and round_spawned == 1
+		var use_slingshot := false
 		var use_dog := false
-		if current_round == 3:
-			# Round three uses a shuffled weighted pool with exact totals: 16 fork
-			# villagers, 8 fast dogs and 6 slingshots.
+		if current_round == 2 or current_round == 3:
+			# Preserve each round's enemy mix as the total spawn count grows.
 			var remaining_spawns := quota - round_spawned
-			var slingshots_left := maxi(0, 6 - round_slingshot_spawned)
-			var dogs_left := maxi(0, 8 - round_dogs_spawned)
+			var slingshot_quota := maxi(1, roundi(float(quota) / 3.0)) if current_round == 2 else roundi(float(quota) * 0.20)
+			var dog_quota := 0 if current_round == 2 else roundi(float(quota) * (8.0 / 30.0))
+			var slingshots_left := maxi(0, slingshot_quota - round_slingshot_spawned)
+			var dogs_left := maxi(0, dog_quota - round_dogs_spawned)
 			var spawn_roll := round_rng.randi_range(0, remaining_spawns - 1)
 			use_slingshot = spawn_roll < slingshots_left
 			use_dog = not use_slingshot and spawn_roll < slingshots_left + dogs_left
@@ -2302,12 +2394,13 @@ func update_waves(delta: float) -> void:
 		else:
 			spawn_peasant(use_slingshot)
 		round_spawned += 1
+		var spawn_rate := enemy_count_multiplier()
 		if current_round == 1:
-			round_spawn_clock = round_rng.randf_range(2.4, 3.1)
+			round_spawn_clock = round_rng.randf_range(2.4, 3.1) / spawn_rate
 		elif current_round == 2:
-			round_spawn_clock = round_rng.randf_range(3.0, 5.0)
+			round_spawn_clock = round_rng.randf_range(3.0, 5.0) / spawn_rate
 		else:
-			round_spawn_clock = round_rng.randf_range(1.2, 2.0)
+			round_spawn_clock = round_rng.randf_range(1.2, 2.0) / spawn_rate
 	if round_kills >= quota and round_spawned >= quota and (durations[current_round] <= 0.0 or round_elapsed >= durations[current_round]):
 		current_round += 1
 		round_spawned = 0
@@ -2353,7 +2446,8 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 		enemy.add_to_group("super_rare_bosses")
 	if use_slingshot:
 		enemy.add_to_group("slingshot_peasants")
-	var health := 8 if is_super_rare else (4 if is_rare_miniboss else 2)
+	var base_health := 8 if is_super_rare else (4 if is_rare_miniboss else 2)
+	var health := scaled_enemy_health(base_health)
 	var available_traits: Array[String] = ["speed", "resurrection", "fire", "bubble"]
 	var rare_traits: Array[String] = []
 	var ability_count := 2 if is_super_rare else (1 if is_rare_miniboss else 0)
@@ -2369,13 +2463,13 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 	enemy.set_meta("is_super_rare", is_super_rare)
 	enemy.set_meta("rare_traits", rare_traits)
 	enemy.set_meta("resurrected", false)
-	enemy.set_meta("contact_damage", 4 if is_super_rare else (2 if is_rare_miniboss else 1))
-	enemy.set_meta("move_speed_multiplier", 1.5 if rare_traits.has("speed") else 1.0)
-	enemy.set_meta("attack_interval", 0.82 if rare_traits.has("speed") else 1.25)
+	enemy.set_meta("contact_damage", scaled_enemy_damage(4 if is_super_rare else (2 if is_rare_miniboss else 1)))
+	enemy.set_meta("move_speed_multiplier", (1.5 if rare_traits.has("speed") else 1.0) * enemy_speed_multiplier())
+	enemy.set_meta("attack_interval", (0.82 if rare_traits.has("speed") else 1.25) / enemy_speed_multiplier())
 	enemy.set_meta("fire_trail_clock", 0.0)
 	enemy.set_meta("bubble_shield_charged", rare_traits.has("bubble"))
 	enemy.set_meta("bubble_shield_recharge", 0.0)
-	enemy.set_meta("attack_clock", round_rng.randf_range(0.2, 0.8))
+	enemy.set_meta("attack_clock", round_rng.randf_range(0.2, 0.8) / enemy_speed_multiplier())
 	enemy.set_meta("is_slingshot", use_slingshot)
 	enemy.set_meta("debug_spawn", is_debug_spawn)
 	enemy.set_meta("sling_attacking", false)
@@ -2585,8 +2679,9 @@ func spawn_dog(is_debug_spawn: bool = false) -> void:
 	dog.add_to_group("enemies")
 	dog.add_to_group("peasants")
 	dog.add_to_group("dogs")
-	dog.set_meta("health", 1)
-	dog.set_meta("max_health", 1)
+	var dog_health := scaled_enemy_health(1)
+	dog.set_meta("health", dog_health)
+	dog.set_meta("max_health", dog_health)
 	dog.set_meta("experience_tier", "common")
 	dog.set_meta("experience_value", 1)
 	dog.set_meta("is_dog", true)
@@ -2594,12 +2689,13 @@ func spawn_dog(is_debug_spawn: bool = false) -> void:
 	dog.set_meta("is_miniboss", false)
 	dog.set_meta("is_super_rare", false)
 	dog.set_meta("rare_traits", [])
-	dog.set_meta("contact_damage", 1)
-	dog.set_meta("move_speed_multiplier", 1.0)
+	dog.set_meta("contact_damage", scaled_enemy_damage(1))
+	dog.set_meta("move_speed_multiplier", enemy_speed_multiplier())
 	dog.set_meta("debug_spawn", is_debug_spawn)
 	dog.set_meta("dog_attacking", false)
 	dog.set_meta("dog_attack_serial", 0)
-	dog.set_meta("dog_attack_clock", round_rng.randf_range(0.35, 0.85))
+	dog.set_meta("dog_attack_clock", round_rng.randf_range(0.35, 0.85) / enemy_speed_multiplier())
+	dog.set_meta("dog_attack_interval", 1.25 / enemy_speed_multiplier())
 	dog.set_meta("dog_gait_phase", round_rng.randf_range(0.0, TAU))
 	var body_shape := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
@@ -3290,7 +3386,7 @@ func update_dog(enemy: CharacterBody3D, toward: Vector3, distance: float, delta:
 		return
 	var attack_clock := float(enemy.get_meta("dog_attack_clock", 0.5)) - delta
 	if distance > DOG_BITE_RANGE:
-		enemy.velocity = toward.normalized() * DOG_CHASE_SPEED
+		enemy.velocity = toward.normalized() * DOG_CHASE_SPEED * float(enemy.get_meta("move_speed_multiplier", 1.0))
 		var phase := float(enemy.get_meta("dog_gait_phase", 0.0)) + delta * 14.0
 		enemy.set_meta("dog_gait_phase", phase)
 		set_dog_run_pose(enemy, phase)
@@ -3298,7 +3394,7 @@ func update_dog(enemy: CharacterBody3D, toward: Vector3, distance: float, delta:
 		enemy.velocity = Vector3.ZERO
 		set_dog_idle_pose(enemy)
 		if attack_clock <= 0.0:
-			enemy.set_meta("dog_attack_clock", 1.25)
+			enemy.set_meta("dog_attack_clock", float(enemy.get_meta("dog_attack_interval", 1.25)))
 			animate_dog_bite(enemy)
 		else:
 			enemy.set_meta("dog_attack_clock", attack_clock)
@@ -3464,6 +3560,7 @@ func spawn_miniboss_fire_trail(at: Vector3) -> void:
 	fire.collision_mask = 1
 	fire.set_meta("age", 0.0)
 	fire.set_meta("hit_player", false)
+	fire.set_meta("damage", scaled_enemy_damage(1))
 	var shape_node := CollisionShape3D.new()
 	var fire_shape := BoxShape3D.new()
 	fire_shape.size = Vector3(0.95, 0.35, 0.95)
@@ -3494,7 +3591,7 @@ func _on_miniboss_fire_body_entered(body: Node3D, fire: Area3D) -> void:
 	if screen != "game" or body != player or not is_instance_valid(fire) or bool(fire.get_meta("hit_player", false)):
 		return
 	fire.set_meta("hit_player", true)
-	damage_player(1)
+	damage_player(int(fire.get_meta("damage", 1)))
 
 func update_fire_trails(delta: float) -> void:
 	for i in range(fire_trails.size() - 1, -1, -1):
@@ -3611,16 +3708,17 @@ func apply_pitchfork_hit(enemy: CharacterBody3D, serial: int) -> void:
 
 func update_slingshot_peasant(enemy: CharacterBody3D, toward: Vector3, distance: float, delta: float) -> void:
 	var direction := toward.normalized() if distance > 0.001 else Vector3.FORWARD
+	var speed_multiplier := float(enemy.get_meta("move_speed_multiplier", 1.0))
 	if distance > 9.5:
-		enemy.velocity = direction * 2.55
+		enemy.velocity = direction * 2.55 * speed_multiplier
 	elif distance < 5.2:
-		enemy.velocity = -direction * 1.14
+		enemy.velocity = -direction * 1.14 * speed_multiplier
 	else:
 		enemy.velocity = Vector3.ZERO
 	enemy.move_and_slide()
 	var attack_clock := float(enemy.get_meta("attack_clock", 1.0)) - delta
 	if attack_clock <= 0.0 and distance >= 2.0 and distance <= 13.5 and not bool(enemy.get_meta("sling_attacking", false)):
-		enemy.set_meta("attack_clock", 2.1)
+		enemy.set_meta("attack_clock", 2.1 / enemy_speed_multiplier())
 		animate_slingshot_attack(enemy)
 	else:
 		enemy.set_meta("attack_clock", maxf(0.0, attack_clock))
@@ -3689,6 +3787,7 @@ func fire_slingshot_stone(enemy: CharacterBody3D) -> void:
 	add_ball(rock, Vector3.ZERO, Vector3(0.27, 0.22, 0.25), material(Color("625b50"), 0.97))
 	add_child(rock)
 	rock.global_position = origin
+	rock.set_meta("damage", int(enemy.get_meta("contact_damage", 1)))
 	rock.body_entered.connect(_on_stone_projectile_body_entered.bind(rock))
 	stone_projectiles.append({"node": rock, "velocity": direction * 12.0 + Vector3(0, 1.0, 0), "life": 2.5})
 
@@ -3721,7 +3820,7 @@ func _on_stone_projectile_body_entered(body: Node3D, rock: Area3D) -> void:
 	if body != player:
 		return
 	rock.set_meta("spent", true)
-	damage_player(1)
+	damage_player(int(rock.get_meta("damage", 1)))
 	rock.queue_free()
 
 func damage_enemy(target: Node, amount: int) -> void:
@@ -4109,11 +4208,18 @@ func spawn_boss() -> void:
 	pig.position = spawn_edge_position(20.0)
 	add_child(pig)
 	boss = pig
+<<<<<<< HEAD
 	boss_health = 20
 	boss_max_health = 20
 	boss_title = "КОРОЛЕВСКИЙ ВЕПРЬ"
+=======
+	boss_max_health = scaled_enemy_health(20)
+	boss_health = boss_max_health
+	boss_health_bar.max_value = boss_max_health
+	boss_health_bar.value = boss_health
+>>>>>>> a7657eec1460f528c3badccf44e78ab9df7086d0
 	boss_state = "approach"
-	boss_state_timer = 2.0
+	boss_state_timer = 2.0 / enemy_speed_multiplier()
 	boss_ability_index = 0
 	boss_gait_phase = 0.0
 	var line_material := material(Color(0.95, 0.04, 0.05, 0.72), 0.45, true)
@@ -4370,20 +4476,20 @@ func update_boss(delta: float) -> void:
 	boss_contact_cooldown = maxf(0.0, boss_contact_cooldown - delta)
 	boss_state_timer -= delta
 	if boss_state == "approach":
-		boss.velocity = toward.normalized() * 2.0 if distance > 2.3 else Vector3.ZERO
+		boss.velocity = toward.normalized() * 2.0 * enemy_speed_multiplier() if distance > 2.3 else Vector3.ZERO
 		if distance <= 2.3 and boss_contact_cooldown <= 0.0:
-			damage_player(2)
-			boss_contact_cooldown = 1.2
+			damage_player(scaled_enemy_damage(2))
+			boss_contact_cooldown = 1.2 / enemy_speed_multiplier()
 		if boss_state_timer <= 0.0:
 			boss_ability_index += 1
 			if boss_ability_index % 2 == 1:
 				boss_state = "charge_windup"
-				boss_state_timer = 0.8
+				boss_state_timer = 0.8 / enemy_speed_multiplier()
 				boss_charge_direction = toward.normalized()
 				boss_charge_hit = false
 			else:
 				boss_state = "leap_windup"
-				boss_state_timer = 0.75
+				boss_state_timer = 0.75 / enemy_speed_multiplier()
 				boss_jump_start = boss.global_position
 				boss_jump_target = Vector3(player.global_position.x, 0.0, player.global_position.z)
 				boss_jump_elapsed = 0.0
@@ -4391,28 +4497,28 @@ func update_boss(delta: float) -> void:
 		boss.velocity = Vector3.ZERO
 		if boss_state_timer <= 0.0:
 			boss_state = "charge"
-			boss_state_timer = 0.9
+			boss_state_timer = 0.9 / enemy_speed_multiplier()
 	elif boss_state == "charge":
-		boss.velocity = boss_charge_direction * 9.0
+		boss.velocity = boss_charge_direction * 9.0 * enemy_speed_multiplier()
 		if not boss_charge_hit and boss.global_position.distance_to(player.global_position) < 2.0:
-			damage_player(3)
+			damage_player(scaled_enemy_damage(3))
 			boss_charge_hit = true
 		if boss_state_timer <= 0.0:
 			boss_state = "approach"
-			boss_state_timer = 1.6
+			boss_state_timer = 1.6 / enemy_speed_multiplier()
 	elif boss_state == "leap_windup":
 		boss.velocity = Vector3.ZERO
 		if boss_state_timer <= 0.0:
 			boss_state = "leap"
-			boss_state_timer = 0.55
+			boss_state_timer = 0.55 / enemy_speed_multiplier()
 	elif boss_state == "leap":
 		boss_jump_elapsed += delta
-		var t := clampf(boss_jump_elapsed / 0.55, 0.0, 1.0)
+		var t := clampf(boss_jump_elapsed / (0.55 / enemy_speed_multiplier()), 0.0, 1.0)
 		boss.global_position = boss_jump_start.lerp(boss_jump_target, t) + Vector3.UP * sin(t * PI) * 3.2
 		if t >= 1.0:
-			if boss.global_position.distance_to(player.global_position) < 3.0: damage_player(3)
+			if boss.global_position.distance_to(player.global_position) < 3.0: damage_player(scaled_enemy_damage(3))
 			boss_state = "approach"
-			boss_state_timer = 1.6
+			boss_state_timer = 1.6 / enemy_speed_multiplier()
 			boss.global_position.y = 0.0
 	update_boss_telegraphs()
 	update_boss_gait(delta)
@@ -4449,6 +4555,8 @@ func update_boss_gait(delta: float) -> void:
 
 func finish_run(won: bool) -> void:
 	if screen not in ["game", "pause", "developer"]: return
+	if won and selected_difficulty == "normal":
+		profile["normal_completed"] = true
 	save_profile()
 	level_choice_open = false
 	level_up_overlay.visible = false
