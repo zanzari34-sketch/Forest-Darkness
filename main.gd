@@ -44,12 +44,14 @@ var content: VBoxContainer
 var hint: Label
 var screen_art: TextureRect
 var preview_frame: Panel
-var preview_rotation_slider: HSlider
+var preview_drag_hint: Label
 var preview_container: SubViewportContainer
 var preview_viewport: SubViewport
 var preview_world_root: Node3D
 var preview_model: Node3D
 var preview_camera: Camera3D
+var preview_dragging := false
+var preview_rotation_basis := Basis.IDENTITY
 var hud_panel: PanelContainer
 var health_label: Label
 var health_bar: ProgressBar
@@ -65,9 +67,19 @@ var player_health := 10
 var player_max_health := 10
 var character_level := 1
 var experience := 0
-var experience_to_next_level := 6
+var experience_to_next_level := 8
 var pending_level_choices := 0
 var level_choice_open := false
+var run_upgrade_ranks: Dictionary = {}
+var current_level_choices: Array[Dictionary] = []
+var run_attack_rate_multiplier := 1.0
+var run_dash_cooldown_multiplier := 1.0
+var run_knockback_multiplier := 1.0
+var run_echo_bonus := 0.0
+var run_projectile_radius_bonus := 0.0
+var run_projectile_life_bonus := 0.0
+var run_claw_reach_bonus := 0.0
+var zombie_hits_since_burst := 0
 var xp_label: Label
 var xp_bar: ProgressBar
 var level_up_overlay: Control
@@ -635,7 +647,7 @@ func set_character_visuals() -> void:
 	bat_visual.visible = selected_character == "bat"
 
 func update_character_preview() -> void:
-	if screen != "character":
+	if screen not in ["character", "inventory"]:
 		return
 	player.visible = false
 	if is_instance_valid(preview_model):
@@ -643,8 +655,66 @@ func update_character_preview() -> void:
 	var source: Node3D = zombie_visual if selected_character == "zombie" else bat_visual
 	preview_model = source.duplicate() as Node3D
 	preview_model.position = Vector3.ZERO
-	preview_model.rotation.y = deg_to_rad(preview_rotation_slider.value)
+	preview_model.basis = preview_rotation_basis
 	preview_world_root.add_child(preview_model)
+
+func _on_preview_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		preview_dragging = event.pressed
+		preview_container.mouse_default_cursor_shape = Control.CURSOR_DRAG if event.pressed else Control.CURSOR_ARROW
+		preview_container.accept_event()
+		return
+	if event is InputEventMouseMotion and preview_dragging and is_instance_valid(preview_model):
+		var motion := event as InputEventMouseMotion
+		preview_model.rotate_object_local(Vector3.UP, -motion.relative.x * 0.012)
+		preview_model.rotate_object_local(Vector3.RIGHT, motion.relative.y * 0.012)
+		preview_rotation_basis = preview_model.basis.orthonormalized()
+		preview_container.accept_event()
+
+func make_empty_inventory_slot(slot_size: float) -> Control:
+	var slot := PanelContainer.new()
+	slot.custom_minimum_size = Vector2(slot_size, slot_size)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("151b19", 0.88)
+	style.border_color = Color("596759")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	slot.add_theme_stylebox_override("panel", style)
+	var mark := Label.new()
+	mark.text = "·"
+	mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mark.add_theme_font_size_override("font_size", 18)
+	mark.add_theme_color_override("font_color", Color("667365"))
+	slot.add_child(mark)
+	return slot
+
+func build_inventory_preview_slots() -> void:
+	var old_group := preview_frame.get_node_or_null("InventorySlotsGroup")
+	if old_group != null:
+		old_group.queue_free()
+	var group := Control.new()
+	group.name = "InventorySlotsGroup"
+	group.position = Vector2.ZERO
+	group.size = preview_frame.size
+	group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var title := Label.new()
+	title.text = "СНАРЯЖЕНИЕ · 6 СЛОТОВ"
+	title.position = Vector2(32, preview_frame.size.y - 218)
+	title.size = Vector2(preview_frame.size.x - 64, 18)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 12)
+	title.add_theme_color_override("font_color", Color("d5c293"))
+	group.add_child(title)
+	var slots := GridContainer.new()
+	slots.columns = 3
+	slots.add_theme_constant_override("h_separation", 10)
+	slots.add_theme_constant_override("v_separation", 8)
+	slots.position = Vector2((preview_frame.size.x - 224) * 0.5, preview_frame.size.y - 194)
+	for index in range(6):
+		slots.add_child(make_empty_inventory_slot(68))
+	group.add_child(slots)
+	preview_frame.add_child(group)
 
 func make_claw_area(parent: Node3D, node_name: String, claw_mat: Material, tip_mat: Material) -> Area3D:
 	var claw := Area3D.new()
@@ -747,7 +817,8 @@ func make_interface() -> void:
 	root.add_child(screen_art)
 	preview_container = SubViewportContainer.new()
 	preview_container.stretch = true
-	preview_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview_container.mouse_filter = Control.MOUSE_FILTER_STOP
+	preview_container.gui_input.connect(_on_preview_gui_input)
 	preview_container.visible = false
 	preview_viewport = SubViewport.new()
 	preview_viewport.size = Vector2i(640, 720)
@@ -780,6 +851,7 @@ func make_interface() -> void:
 	preview_frame = Panel.new()
 	preview_frame.position = Vector2(730, 54)
 	preview_frame.size = Vector2(520, 610)
+	preview_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var preview_style := StyleBoxFlat.new()
 	preview_style.bg_color = Color(0.035, 0.05, 0.052, 0.08)
 	preview_style.border_color = Color("75816c")
@@ -789,16 +861,17 @@ func make_interface() -> void:
 	var preview_label := Label.new()
 	preview_label.position = Vector2(26, 18)
 	preview_label.text = "3D-ПРЕДПРОСМОТР"
+	preview_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	preview_label.add_theme_font_size_override("font_size", 13)
 	preview_label.add_theme_color_override("font_color", Color("d5d9c9"))
 	preview_frame.add_child(preview_label)
-	preview_rotation_slider = HSlider.new()
-	preview_rotation_slider.min_value = -180
-	preview_rotation_slider.max_value = 180
-	preview_rotation_slider.step = 1
-	preview_rotation_slider.value = 0
-	preview_rotation_slider.value_changed.connect(_on_preview_rotation_changed)
-	preview_frame.add_child(preview_rotation_slider)
+	preview_drag_hint = Label.new()
+	preview_drag_hint.text = "Зажми и тяни мышью, чтобы вращать"
+	preview_drag_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	preview_drag_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview_drag_hint.add_theme_font_size_override("font_size", 11)
+	preview_drag_hint.add_theme_color_override("font_color", Color("aeb6a7"))
+	preview_frame.add_child(preview_drag_hint)
 	root.add_child(preview_frame)
 	panel = PanelContainer.new()
 	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
@@ -964,22 +1037,15 @@ func make_level_up_overlay(root: Control) -> void:
 	title.add_theme_color_override("font_color", Color("e4e6d9"))
 	layout.add_child(title)
 	var subtitle := Label.new()
-	subtitle.text = "Улучшения появятся позже. Сейчас это выбор-заглушка."
+	subtitle.name = "LevelUpSubtitle"
+	subtitle.text = "Выбери одно усиление. Оно действует до конца забега."
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle.add_theme_color_override("font_color", Color("b7c0c2"))
 	layout.add_child(subtitle)
 	var choices := HBoxContainer.new()
+	choices.name = "Choices"
 	choices.add_theme_constant_override("separation", 12)
 	layout.add_child(choices)
-	for option in [["⚔", "АТАКА", "Урон и скорость удара"], ["➤", "ЛОВКОСТЬ", "Движение и уклонение"], ["✚", "ЖИВУЧЕСТЬ", "Здоровье и стойкость"]]:
-		var tile := Button.new()
-		tile.text = "%s\n%s\n\n%s\n\nСКОРО" % [option[0], option[1], option[2]]
-		tile.custom_minimum_size = Vector2(225, 190)
-		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tile.add_theme_font_size_override("font_size", 16)
-		tile.add_theme_color_override("font_color", Color("e4e6d9"))
-		tile.pressed.connect(close_level_up_choice)
-		choices.add_child(tile)
 	root.add_child(level_up_overlay)
 	music_player = AudioStreamPlayer.new()
 	music_player.name = "MusicPlayer"
@@ -1084,16 +1150,129 @@ func play_random_attack_sound() -> void:
 	attack_sfx_player.play()
 
 func open_level_up_choice() -> void:
+	if pending_level_choices <= 0:
+		return
 	level_choice_open = true
 	level_up_overlay.visible = true
+	populate_level_up_choices()
 
-func close_level_up_choice() -> void:
+func close_level_up_choice(upgrade_id: String) -> void:
+	apply_level_upgrade(upgrade_id)
 	level_choice_open = false
 	level_up_overlay.visible = false
 	if pending_level_choices > 0:
 		pending_level_choices -= 1
 		if pending_level_choices > 0:
 			call_deferred("open_level_up_choice")
+
+func get_level_upgrade_pool() -> Array[Dictionary]:
+	var pool: Array[Dictionary] = [
+		{"id": "thick_hide", "title": "ПЛОТНАЯ ШКУРА", "icon": "✚", "description": "+1 к максимальному здоровью и сразу +1 HP.", "max_rank": 3},
+		{"id": "field_patch", "title": "ПОЛЕВАЯ ПЕРЕВЯЗКА", "icon": "+", "description": "Восстанавливает 1 HP прямо сейчас.", "max_rank": 5},
+		{"id": "quick_step", "title": "РЫВКОВАЯ ПОХОДКА", "icon": "➤", "description": "Перезарядка рывка короче на 10%.", "max_rank": 2},
+		{"id": "quick_hands", "title": "БЫСТРЫЕ РЕФЛЕКСЫ", "icon": "✦", "description": "Цикл атаки короче на 8%; урон не меняется.", "max_rank": 3}
+	]
+	if selected_character == "zombie":
+		pool.append_array([
+			{"id": "wide_sweep", "title": "ШИРОКИЙ ЗАМAХ", "icon": "╱", "description": "Объём когтей и их вылет вперед увеличиваются на 10%.", "max_rank": 3},
+			{"id": "rot_burst", "title": "ГНИЛОЙ ВСПЛЕСК", "icon": "✹", "description": "Каждые 5 попаданий когтем наносят 1 урон соседним врагам. Ранг сокращает интервал.", "max_rank": 3},
+			{"id": "brutal_momentum", "title": "ТЯЖЁЛЫЙ ИМПУЛЬС", "icon": "↗", "description": "Отталкивание от попаданий сильнее на 20%.", "max_rank": 3}
+		])
+	else:
+		pool.append_array([
+			{"id": "echo_swarm", "title": "ЭХО СТАИ", "icon": "✦", "description": "+10 процентных пунктов к шансу выпустить вторую летучую мышь.", "max_rank": 3},
+			{"id": "broad_wings", "title": "ШИРОКИЕ КРЫЛЬЯ", "icon": "◇", "description": "Коллизия летучей мыши-снаряда увеличивается на 10%.", "max_rank": 3},
+			{"id": "long_flight", "title": "ДОЛГИЙ ПОЛЁТ", "icon": "➤", "description": "Снаряд летит на 15% дольше и дальше.", "max_rank": 3}
+		])
+	return pool
+
+func populate_level_up_choices() -> void:
+	var choices_box := level_up_overlay.find_child("Choices", true, false) as HBoxContainer
+	if not is_instance_valid(choices_box):
+		return
+	for child in choices_box.get_children():
+		child.queue_free()
+	var subtitle := level_up_overlay.find_child("LevelUpSubtitle", true, false) as Label
+	if is_instance_valid(subtitle):
+		subtitle.text = "Уровень %d · выбери одно усиление для этой сборки" % character_level
+	var available: Array[Dictionary] = []
+	for card in get_level_upgrade_pool():
+		if int(run_upgrade_ranks.get(String(card.id), 0)) < int(card.max_rank):
+			available.append(card)
+	var guaranteed_id := "rot_burst" if selected_character == "zombie" else "echo_swarm"
+	var offered: Array[Dictionary] = []
+	if character_level == 2 and int(run_upgrade_ranks.get(guaranteed_id, 0)) == 0:
+		for card in available:
+			if String(card.id) == guaranteed_id:
+				offered.append(card)
+				available.erase(card)
+				break
+	available.shuffle()
+	for card in available:
+		if offered.size() >= 3:
+			break
+		offered.append(card)
+	current_level_choices = offered
+	for card in offered:
+		var rank := int(run_upgrade_ranks.get(String(card.id), 0)) + 1
+		var tile := Button.new()
+		tile.text = "%s\n%s\nРАНГ %d / %d\n\n%s" % [String(card.icon), String(card.title), rank, int(card.max_rank), String(card.description)]
+		tile.custom_minimum_size = Vector2(225, 190)
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tile.add_theme_font_size_override("font_size", 14)
+		tile.add_theme_color_override("font_color", Color("e4e6d9"))
+		tile.add_theme_stylebox_override("normal", button_style(Color("29362f")))
+		tile.add_theme_stylebox_override("hover", button_style(Color("425541")))
+		tile.add_theme_stylebox_override("pressed", button_style(Color("586542")))
+		tile.pressed.connect(close_level_up_choice.bind(String(card.id)))
+		choices_box.add_child(tile)
+
+func apply_level_upgrade(upgrade_id: String) -> void:
+	var card_data: Dictionary = {}
+	for card in get_level_upgrade_pool():
+		if String(card.id) == upgrade_id:
+			card_data = card
+			break
+	if card_data.is_empty():
+		return
+	var rank := int(run_upgrade_ranks.get(upgrade_id, 0))
+	if rank >= int(card_data.max_rank):
+		return
+	run_upgrade_ranks[upgrade_id] = rank + 1
+	match upgrade_id:
+		"thick_hide":
+			player_max_health += 1
+			player_health = mini(player_max_health, player_health + 1)
+		"field_patch":
+			player_health = mini(player_max_health, player_health + 1)
+		"quick_step":
+			run_dash_cooldown_multiplier *= 0.90
+		"quick_hands":
+			run_attack_rate_multiplier = minf(1.26, run_attack_rate_multiplier * 1.08)
+		"wide_sweep":
+			run_claw_reach_bonus += 0.10
+			refresh_run_attack_shapes()
+		"rot_burst":
+			zombie_hits_since_burst = 0
+		"brutal_momentum":
+			run_knockback_multiplier *= 1.20
+		"echo_swarm":
+			run_echo_bonus += 0.10
+		"broad_wings":
+			run_projectile_radius_bonus += 0.10
+		"long_flight":
+			run_projectile_life_bonus += 0.15
+	update_hud()
+
+func refresh_run_attack_shapes() -> void:
+	for claw in [left_claw, right_claw]:
+		if not is_instance_valid(claw):
+			continue
+		var shape_node := claw.get_child(0) as CollisionShape3D
+		if shape_node != null and shape_node.shape is BoxShape3D:
+			var shape := shape_node.shape as BoxShape3D
+			shape.size = Vector3(0.96, 0.78, 1.48) * (1.0 + run_claw_reach_bonus)
 
 func show_screen(which: String) -> void:
 	if which != "game" and is_instance_valid(player):
@@ -1111,8 +1290,11 @@ func show_screen(which: String) -> void:
 	var developer_shows_run := which == "developer" and developer_return_screen in ["game", "pause"]
 	hud_panel.visible = which == "game" or which == "pause" or developer_shows_run
 	boss_panel.visible = (which == "game" or which == "pause" or developer_shows_run) and is_instance_valid(boss)
-	preview_frame.visible = which == "character"
-	preview_container.visible = which == "character"
+	preview_frame.visible = which == "character" or which == "inventory"
+	preview_container.visible = which == "character" or which == "inventory"
+	var existing_inventory_slots := preview_frame.get_node_or_null("InventorySlotsGroup") as Control
+	if existing_inventory_slots != null:
+		existing_inventory_slots.visible = which == "inventory"
 	hint.visible = which != "talents"
 	if which != "game":
 		orbiting_camera = false
@@ -1136,9 +1318,22 @@ func show_screen(which: String) -> void:
 			preview_container.position = preview_frame.position
 			preview_container.size = preview_frame.size
 			preview_viewport.size = Vector2i(int(preview_frame.size.x), int(preview_frame.size.y))
-			preview_rotation_slider.position = Vector2(32, preview_frame.size.y - 52)
-			preview_rotation_slider.size = Vector2(preview_frame.size.x - 64, 32)
-			preview_rotation_slider.value = 0
+			preview_drag_hint.position = Vector2(24, preview_frame.size.y - 34)
+			preview_drag_hint.size = Vector2(preview_frame.size.x - 48, 20)
+			update_character_preview()
+		"inventory":
+			screen_art.texture = load("res://assets/character_select.svg")
+			screen_art.visible = true
+			var inventory_panel_size := Vector2(minf(560.0, view_size.x * 0.45), minf(620.0, view_size.y - 108.0))
+			configure_panel(Vector2(32, 54), inventory_panel_size)
+			preview_frame.position = Vector2(view_size.x * 0.52, 48)
+			preview_frame.size = Vector2(view_size.x * 0.46, view_size.y - 96.0)
+			preview_container.position = preview_frame.position + Vector2(12, 40)
+			preview_container.size = Vector2(preview_frame.size.x - 24, preview_frame.size.y - 190)
+			preview_viewport.size = Vector2i(maxi(1, int(preview_container.size.x)), maxi(1, int(preview_container.size.y)))
+			preview_drag_hint.position = Vector2(24, preview_frame.size.y - 30)
+			preview_drag_hint.size = Vector2(preview_frame.size.x - 48, 18)
+			build_inventory_preview_slots()
 			update_character_preview()
 		"map":
 			configure_panel(Vector2(view_size.x * 0.48, 34), Vector2(view_size.x * 0.50, minf(600.0, view_size.y - 68.0)))
@@ -1191,6 +1386,7 @@ func show_screen(which: String) -> void:
 			add_button("Начать игру", func(): show_screen("character"))
 			add_button("Достижения", func(): show_screen("achievements"))
 			add_button("Древо талантов", func(): show_talent_tree(selected_character))
+			add_button("Инвентарь", func(): show_screen("inventory"))
 			add_button("Настройки", func(): open_settings_from("menu"))
 			add_button("Выход", func(): get_tree().quit())
 			hint.text = ""
@@ -1247,6 +1443,33 @@ func show_screen(which: String) -> void:
 			add_button("К выбору карты", func(): show_screen("map"))
 			add_button("Назад", func(): show_screen("menu"))
 			hint.text = "Когти и кисти зомби остаются отдельными заменяемыми деталями."
+		"inventory":
+			add_title("ИНВЕНТАРЬ", 26)
+			add_label("Сумка персонажа", 15, Color("d5c293"))
+			add_label("Здесь будут храниться найденные предметы.", 13, Color("aeb6a7"))
+			var character_picker := HBoxContainer.new()
+			character_picker.add_theme_constant_override("separation", 8)
+			content.add_child(character_picker)
+			var zombie_picker := add_button("ЗОМБИ" if selected_character != "zombie" else "✓ ЗОМБИ", func(): select_inventory_character("zombie"), character_picker)
+			zombie_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			zombie_picker.add_theme_stylebox_override("normal", button_style(Color("414b35") if selected_character == "zombie" else Color("29362f")))
+			var bat_picker_text := "ЛЕТУЧАЯ МЫШЬ · ЗАКРЫТА" if not bool(profile["bat_unlocked"]) else ("✓ ЛЕТУЧАЯ МЫШЬ" if selected_character == "bat" else "ЛЕТУЧАЯ МЫШЬ")
+			var bat_picker := add_button(bat_picker_text, func(): select_inventory_character("bat"), character_picker)
+			bat_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			bat_picker.disabled = not bool(profile["bat_unlocked"])
+			bat_picker.add_theme_stylebox_override("normal", button_style(Color("414b35") if selected_character == "bat" else Color("29362f")))
+			var bag_grid := GridContainer.new()
+			bag_grid.columns = 4
+			bag_grid.add_theme_constant_override("h_separation", 8)
+			bag_grid.add_theme_constant_override("v_separation", 8)
+			bag_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			for index in range(16):
+				bag_grid.add_child(make_empty_inventory_slot(56))
+			content.add_child(bag_grid)
+			add_label("Предметы появятся здесь позже.", 12, Color("879286"))
+			add_spacer(4)
+			add_button("Назад", func(): show_screen("menu"))
+			hint.text = "Слоты пока пусты и не влияют на персонажа."
 		"map":
 			add_title("ВЫБОР КАРТЫ", 25)
 			add_label("Наведи на картинку для предпросмотра", 14, Color("aeb6a7"))
@@ -1405,10 +1628,6 @@ func finalize_panel_geometry(expected_screen: String, at: Vector2, dimensions: V
 	panel.pivot_offset = dimensions * 0.5
 	apply_settings()
 
-func _on_preview_rotation_changed(value: float) -> void:
-	if screen == "character" and is_instance_valid(preview_model):
-		preview_model.rotation.y = deg_to_rad(value)
-
 func add_map_cards() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 14)
@@ -1539,6 +1758,13 @@ func select_character(character_id: String) -> void:
 	set_character_visuals()
 	show_screen("character")
 
+func select_inventory_character(character_id: String) -> void:
+	if character_id == "bat" and not bool(profile["bat_unlocked"]):
+		return
+	selected_character = character_id
+	set_character_visuals()
+	show_screen("inventory")
+
 func apply_map_environment() -> void:
 	if selected_map == "desert":
 		sky_material.sky_top_color = Color("5b7584")
@@ -1607,6 +1833,9 @@ func unlock_talent(character_id: String, talent_id: String, cost: int) -> void:
 	var xp_key := "zombie_meta_xp" if character_id == "zombie" else "bat_meta_xp"
 	var talents_key := "zombie_talents" if character_id == "zombie" else "bat_talents"
 	var owned: Array = profile[talents_key]
+	var core_id := "rotting_stamina" if character_id == "zombie" else "echo_followup"
+	if talent_id != core_id and not owned.has(core_id):
+		return
 	if owned.has(talent_id):
 		return
 	if int(profile[xp_key]) < cost:
@@ -1616,6 +1845,54 @@ func unlock_talent(character_id: String, talent_id: String, cost: int) -> void:
 	profile[talents_key] = owned
 	save_profile()
 	show_talent_tree(character_id)
+
+func refund_talent(character_id: String, talent_id: String) -> void:
+	if character_id != "zombie" and character_id != "bat":
+		return
+	var core_id := "rotting_stamina" if character_id == "zombie" else "echo_followup"
+	var xp_key := "zombie_meta_xp" if character_id == "zombie" else "bat_meta_xp"
+	var talents_key := "zombie_talents" if character_id == "zombie" else "bat_talents"
+	var owned: Array = profile[talents_key]
+	if not owned.has(talent_id):
+		return
+	var refund_cost := 0
+	if talent_id == core_id:
+		refund_cost = 100
+		for data in get_meta_talent_data(character_id):
+			var branch_id := String(data.get("id", ""))
+			if owned.has(branch_id):
+				owned.erase(branch_id)
+				refund_cost += int(data.get("cost", 0))
+		owned.erase(core_id)
+	else:
+		for data in get_meta_talent_data(character_id):
+			if String(data.get("id", "")) == talent_id:
+				refund_cost = int(data.get("cost", 0))
+				break
+		if refund_cost <= 0:
+			return
+		owned.erase(talent_id)
+	profile[talents_key] = owned
+	profile[xp_key] = int(profile[xp_key]) + refund_cost
+	save_profile()
+	show_talent_tree(character_id)
+
+func get_talent_refund_value(character_id: String, talent_id: String) -> int:
+	if character_id != "zombie" and character_id != "bat":
+		return 0
+	var core_id := "rotting_stamina" if character_id == "zombie" else "echo_followup"
+	var talents_key := "zombie_talents" if character_id == "zombie" else "bat_talents"
+	var owned: Array = profile[talents_key]
+	if talent_id == core_id:
+		var total := 100
+		for data in get_meta_talent_data(character_id):
+			if owned.has(String(data.get("id", ""))):
+				total += int(data.get("cost", 0))
+		return total if owned.has(core_id) else 0
+	for data in get_meta_talent_data(character_id):
+		if String(data.get("id", "")) == talent_id and owned.has(talent_id):
+			return int(data.get("cost", 0))
+	return 0
 
 func build_talent_tree_screen(view_size: Vector2) -> void:
 	add_title("ДРЕВО ТАЛАНТОВ", 27)
@@ -1682,33 +1959,164 @@ func layout_talent_tree(graph: Control) -> void:
 	var bottom := Vector2(width * 0.5, height * 0.91)
 	for edge in [[center, top], [center, upper_left], [center, upper_right], [center, lower_left], [center, lower_right], [upper_left, left_outer], [upper_right, right_outer], [lower_left, bottom], [lower_right, bottom]]:
 		add_talent_link(graph, edge[0], edge[1])
+	for socket_center in [(upper_left + left_outer) * 0.5, (upper_right + right_outer) * 0.5, (lower_right + bottom) * 0.5]:
+		add_talent_gem_socket(graph, socket_center)
 	var talent_id := "rotting_stamina" if talent_tree_character == "zombie" else "echo_followup"
 	var talents_key := "zombie_talents" if talent_tree_character == "zombie" else "bat_talents"
 	var is_unlocked: bool = profile[talents_key].has(talent_id)
 	var passive_name := "ГНИЮЩАЯ СТОЙКОСТЬ" if talent_tree_character == "zombie" else "ЭХО КРЫЛА"
+	var passive_effect := "Восстанавливает 1 HP каждые 12 секунд." if talent_tree_character == "zombie" else "15% шанс: через 0,3 с атаковать второго по близости."
 	var passive_cost := 100
-	add_talent_node(graph, center, Vector2(66, 66), "✦" if is_unlocked else "◇", is_unlocked, true, func(): unlock_talent(talent_tree_character, talent_id, passive_cost))
+	var passive_status := ("ПКМ: вернуть %d мета-опыта, включая вложенные ноды." % get_talent_refund_value(talent_tree_character, talent_id)) if is_unlocked else "Цена открытия: 100 мета-опыта."
+	add_talent_node(graph, center, Vector2(66, 66), "✦" if is_unlocked else "◇", is_unlocked, true, func(): unlock_talent(talent_tree_character, talent_id, passive_cost), passive_name, passive_effect + "\n" + passive_status)
 	var core_label := Label.new()
 	core_label.text = passive_name
+	core_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	core_label.position = Vector2(center.x - 115.0, center.y + 38.0)
 	core_label.size = Vector2(230.0, 20.0)
 	core_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	core_label.add_theme_font_size_override("font_size", 10)
 	core_label.add_theme_color_override("font_color", Color("f1dfa0") if is_unlocked else Color("bcc2b7"))
 	graph.add_child(core_label)
+	var active_slots := [top, upper_left, lower_left] if talent_tree_character == "zombie" else [top, upper_right, lower_right]
+	for index in range(3):
+		var data: Dictionary = get_meta_talent_data(talent_tree_character)[index]
+		add_meta_talent_node(graph, active_slots[index], data, is_unlocked, int(profile["zombie_meta_xp"] if talent_tree_character == "zombie" else profile["bat_meta_xp"]))
+	var inactive_slots: Array[Vector2] = []
 	for node_center in [top, upper_left, upper_right, lower_left, lower_right, left_outer, right_outer, bottom]:
-		add_talent_node(graph, node_center, Vector2(42, 42), "◇", false, false, Callable())
-	for node_center in [top, upper_left, upper_right, lower_left, lower_right, left_outer, right_outer, bottom]:
+		if not active_slots.has(node_center):
+			inactive_slots.append(node_center)
+	for node_center in inactive_slots:
+		add_talent_node(graph, node_center, Vector2(38, 38), "◇", false, false, Callable(), "БУДУЩАЯ НОДА", "Этот узел пока недоступен.")
+	for node_center in inactive_slots:
 		var node_label := Label.new()
 		node_label.text = "СКОРО"
-		node_label.position = node_center + Vector2(-26, 22)
+		node_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		node_label.position = node_center + Vector2(-26, 20)
 		node_label.size = Vector2(52, 16)
 		node_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		node_label.add_theme_font_size_override("font_size", 9)
 		node_label.add_theme_color_override("font_color", Color("859184"))
 		graph.add_child(node_label)
-	var passive_effect := "Восстанавливает 1 HP каждые 12 секунд." if talent_tree_character == "zombie" else "15% шанс: через 0,3 с атаковать второго по близости."
-	add_talent_info_window(graph, passive_name, passive_effect, is_unlocked, int(profile["zombie_meta_xp"] if talent_tree_character == "zombie" else profile["bat_meta_xp"]))
+	add_talent_info_window(graph)
+
+func get_meta_talent_data(character_id: String) -> Array[Dictionary]:
+	if character_id == "zombie":
+		return [
+			{"id": "iron_hide", "name": "КОСТЯНАЯ ШКУРА", "effect": "+1 стартовое здоровье.", "cost": 60},
+			{"id": "quickstep", "name": "МЕРТВЫЙ ШАГ", "effect": "Перезарядка рывка короче на 10%.", "cost": 75},
+			{"id": "grave_sweep", "name": "ШИРОКИЕ КОГТИ", "effect": "Объём когтей больше на 8%.", "cost": 90}
+		]
+	return [
+		{"id": "tough_membrane", "name": "ПЛОТНАЯ ПЕРЕПОНКА", "effect": "+1 стартовое здоровье.", "cost": 60},
+		{"id": "echo_resonance", "name": "РЕЗОНАНС ЭХА", "effect": "Шанс второй атаки выше на 5%.", "cost": 75},
+		{"id": "keen_hunt", "name": "НОЧНОЙ ПРИЦЕЛ", "effect": "Коллизия снаряда больше на 8%.", "cost": 90}
+	]
+
+func add_meta_talent_node(parent: Control, center: Vector2, data: Dictionary, core_unlocked: bool, meta_xp: int) -> void:
+	var talents_key := "zombie_talents" if talent_tree_character == "zombie" else "bat_talents"
+	var owned: Array = profile[talents_key]
+	var talent_id := String(data.id)
+	var is_owned := owned.has(talent_id)
+	var can_unlock := core_unlocked and not is_owned and meta_xp >= int(data.cost)
+	var node := Button.new()
+	node.position = center - Vector2(23, 23)
+	node.size = Vector2(46, 46)
+	node.text = "✦" if is_owned else "◇"
+	node.focus_mode = Control.FOCUS_NONE
+	var action_hint := "ПКМ: вернуть %d мета-опыта" % int(data.cost) if is_owned else ("Сначала открой центральный пассив." if not core_unlocked else "Цена: %d мета-опыта." % int(data.cost))
+	node.tooltip_text = "%s\n%s\n%s" % [String(data.name), String(data.effect), action_hint]
+	node.add_theme_font_size_override("font_size", 19)
+	node.add_theme_color_override("font_color", Color("ffe8a0") if is_owned else Color("bcc4b6"))
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("38321d") if is_owned else Color("252a26")
+	style.border_color = Color("e2c36d") if is_owned else (Color("9b9f82") if can_unlock else Color("566257"))
+	style.set_border_width_all(2 if is_owned else 1)
+	style.set_corner_radius_all(23)
+	if is_owned:
+		style.shadow_color = Color(0.93, 0.69, 0.22, 0.68)
+		style.shadow_size = 12
+		style.shadow_offset = Vector2.ZERO
+	node.add_theme_stylebox_override("normal", style)
+	node.add_theme_stylebox_override("hover", style)
+	node.add_theme_stylebox_override("pressed", style)
+	node.add_theme_stylebox_override("disabled", style)
+	# Keep closed nodes hoverable so the info panel can explain their effect and cost.
+	node.disabled = false
+	if can_unlock:
+		node.pressed.connect(unlock_talent.bind(talent_tree_character, talent_id, int(data.cost)))
+	var info_title := String(data.name)
+	var info_details := String(data.effect) + "\n" + action_hint
+	node.mouse_entered.connect(func(): set_talent_info(parent, info_title, info_details))
+	node.mouse_exited.connect(func(): reset_talent_info_window(parent))
+	if is_owned:
+		var node_character := talent_tree_character
+		node.gui_input.connect(func(event: InputEvent) -> void:
+			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+				refund_talent(node_character, talent_id)
+				node.accept_event()
+		)
+	parent.add_child(node)
+	var label := Label.new()
+	label.text = String(data.name)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.position = Vector2(center.x - 74, center.y + 22)
+	label.size = Vector2(148, 18)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", 9)
+	label.add_theme_color_override("font_color", Color("e6ce85") if is_owned else Color("b8c0b5"))
+	parent.add_child(label)
+	var status := Label.new()
+	status.text = "ОТКРЫТ" if is_owned else ("%d МЕТА" % int(data.cost) if core_unlocked else "ЗАКРЫТ")
+	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	status.position = Vector2(center.x - 52, center.y + 35)
+	status.size = Vector2(104, 14)
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status.add_theme_font_size_override("font_size", 8)
+	status.add_theme_color_override("font_color", Color("9ccc84") if is_owned else Color("879286"))
+	parent.add_child(status)
+
+func add_talent_gem_socket(parent: Control, center: Vector2) -> void:
+	var socket := Button.new()
+	socket.position = center - Vector2(15, 15)
+	socket.size = Vector2(30, 30)
+	socket.text = ""
+	socket.focus_mode = Control.FOCUS_NONE
+	socket.disabled = false
+	socket.tooltip_text = "Пустое гнездо. Позже сюда можно будет вставить предмет."
+	var socket_style := StyleBoxFlat.new()
+	socket_style.bg_color = Color("101512")
+	socket_style.border_color = Color("9b80b5")
+	socket_style.set_border_width_all(2)
+	socket_style.set_corner_radius_all(15)
+	socket_style.anti_aliasing = true
+	socket.add_theme_stylebox_override("normal", socket_style)
+	socket.add_theme_stylebox_override("hover", socket_style)
+	socket.add_theme_stylebox_override("pressed", socket_style)
+	socket.add_theme_stylebox_override("disabled", socket_style)
+	var socket_hole := Panel.new()
+	socket_hole.position = Vector2(9, 9)
+	socket_hole.size = Vector2(12, 12)
+	socket_hole.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var hole_style := StyleBoxFlat.new()
+	hole_style.bg_color = Color("090d0b")
+	hole_style.border_color = Color("554763")
+	hole_style.set_border_width_all(1)
+	hole_style.set_corner_radius_all(6)
+	socket_hole.add_theme_stylebox_override("panel", hole_style)
+	socket.add_child(socket_hole)
+	socket.mouse_entered.connect(func(): set_talent_info(parent, "ПУСТОЕ ГНЕЗДО", "Позже сюда можно будет вставить предмет. Сейчас гнездо ни на что не влияет."))
+	socket.mouse_exited.connect(func(): reset_talent_info_window(parent))
+	parent.add_child(socket)
+	var socket_label := Label.new()
+	socket_label.text = "ГЕМ"
+	socket_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	socket_label.position = Vector2(center.x - 24, center.y + 13)
+	socket_label.size = Vector2(48, 12)
+	socket_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	socket_label.add_theme_font_size_override("font_size", 8)
+	socket_label.add_theme_color_override("font_color", Color("a594bb"))
+	parent.add_child(socket_label)
 
 func add_talent_link(parent: Control, from: Vector2, to: Vector2) -> void:
 	var line := ColorRect.new()
@@ -1720,7 +2128,7 @@ func add_talent_link(parent: Control, from: Vector2, to: Vector2) -> void:
 	line.rotation = direction.angle()
 	parent.add_child(line)
 
-func add_talent_node(parent: Control, center: Vector2, node_size: Vector2, title: String, unlocked: bool, is_core: bool, action: Callable) -> void:
+func add_talent_node(parent: Control, center: Vector2, node_size: Vector2, title: String, unlocked: bool, is_core: bool, action: Callable, info_title: String = "", info_details: String = "") -> void:
 	var node := Button.new()
 	node.position = center - node_size * 0.5
 	node.size = node_size
@@ -1746,18 +2154,30 @@ func add_talent_node(parent: Control, center: Vector2, node_size: Vector2, title
 	node.add_theme_stylebox_override("disabled", normal)
 	node.add_theme_color_override("font_disabled_color", Color("a1aaa0"))
 	if is_core:
-		node.tooltip_text = "Открытый пассив" if unlocked else "Открыть за 100 мета-опыта"
+		var core_character := talent_tree_character
+		var core_talent_id := "rotting_stamina" if core_character == "zombie" else "echo_followup"
+		node.tooltip_text = ("Открытый пассив\nПКМ: вернуть %d мета-опыта" % get_talent_refund_value(core_character, core_talent_id)) if unlocked else "Открыть за 100 мета-опыта"
 		node.pressed.connect(action)
+		if unlocked:
+			node.gui_input.connect(func(event: InputEvent) -> void:
+				if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+					refund_talent(core_character, core_talent_id)
+					node.accept_event()
+			)
 	else:
-		node.disabled = true
+		node.disabled = false
+	if not info_title.is_empty():
+		node.mouse_entered.connect(func(): set_talent_info(parent, info_title, info_details))
+		node.mouse_exited.connect(func(): reset_talent_info_window(parent))
 	parent.add_child(node)
 
-func add_talent_info_window(graph: Control, passive_name: String, passive_effect: String, unlocked: bool, meta_xp: int) -> void:
+func add_talent_info_window(graph: Control) -> void:
 	var info := PanelContainer.new()
 	info.name = "TalentInfoWindow"
 	info.position = Vector2(graph.size.x - 300.0, 12.0)
 	info.size = Vector2(296.0, 104.0)
 	info.custom_minimum_size = info.size
+	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("1b211e", 0.97)
 	style.border_color = Color("6e7957")
@@ -1769,19 +2189,39 @@ func add_talent_info_window(graph: Control, passive_name: String, passive_effect
 	style.content_margin_bottom = 7
 	info.add_theme_stylebox_override("panel", style)
 	var info_box := VBoxContainer.new()
+	info_box.name = "InfoBox"
+	info_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_box.add_theme_constant_override("separation", 2)
 	info.add_child(info_box)
 	var title := Label.new()
-	title.text = passive_name + (" · ОТКРЫТ" if unlocked else " · ЗАКРЫТ")
+	title.name = "InfoTitle"
+	title.text = "НАВЕДИ НА НОД"
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title.add_theme_font_size_override("font_size", 11)
 	title.add_theme_color_override("font_color", Color("e6ce85"))
 	info_box.add_child(title)
 	var details := Label.new()
-	details.text = "Эффект: %s\nМета-опыт: %d%s\nВраг +10 · босс +100" % [passive_effect, meta_xp, "" if unlocked else " / 100 до открытия"]
+	details.name = "InfoDetails"
+	details.text = "Наведи курсор на узел, чтобы увидеть его эффект."
+	details.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	details.add_theme_font_size_override("font_size", 9)
 	details.add_theme_color_override("font_color", Color("c4cbbd"))
 	info_box.add_child(details)
 	graph.add_child(info)
+
+func set_talent_info(graph: Control, title_text: String, details_text: String) -> void:
+	var info := graph.get_node_or_null("TalentInfoWindow") as PanelContainer
+	if info == null:
+		return
+	var title := info.get_node_or_null("InfoBox/InfoTitle") as Label
+	var details := info.get_node_or_null("InfoBox/InfoDetails") as Label
+	if title != null:
+		title.text = title_text
+	if details != null:
+		details.text = details_text
+
+func reset_talent_info_window(graph: Control) -> void:
+	set_talent_info(graph, "НАВЕДИ НА НОД", "Наведи курсор на узел, чтобы увидеть его эффект.")
 
 func register_enemy_defeated(map_id: String) -> void:
 	if map_id != "forest" or bool(profile["bat_unlocked"]):
@@ -1826,11 +2266,22 @@ func enter_arena() -> void:
 	boss = null
 	player_max_health = 8 if selected_character == "bat" else 10
 	player_health = player_max_health
+	run_upgrade_ranks.clear()
+	current_level_choices.clear()
+	run_attack_rate_multiplier = 1.0
+	run_dash_cooldown_multiplier = 1.0
+	run_knockback_multiplier = 1.0
+	run_echo_bonus = 0.0
+	run_projectile_radius_bonus = 0.0
+	run_projectile_life_bonus = 0.0
+	run_claw_reach_bonus = 0.0
+	zombie_hits_since_burst = 0
+	apply_meta_talents_to_run()
 	zombie_regen_clock = 0.0
 	run_meta_xp_earned = 0
 	character_level = 1
 	experience = 0
-	experience_to_next_level = 6
+	experience_to_next_level = 8
 	pending_level_choices = 0
 	level_choice_open = false
 	level_up_overlay.visible = false
@@ -1850,6 +2301,26 @@ func enter_arena() -> void:
 	camera_yaw = 0.0
 	camera_pitch = deg_to_rad(32.0)
 	show_screen("game")
+
+func apply_meta_talents_to_run() -> void:
+	var owned: Array = profile["zombie_talents"] if selected_character == "zombie" else profile["bat_talents"]
+	if selected_character == "zombie":
+		if owned.has("iron_hide"):
+			player_max_health += 1
+			player_health += 1
+		if owned.has("quickstep"):
+			run_dash_cooldown_multiplier *= 0.90
+		if owned.has("grave_sweep"):
+			run_claw_reach_bonus += 0.08
+			refresh_run_attack_shapes()
+	else:
+		if owned.has("tough_membrane"):
+			player_max_health += 1
+			player_health += 1
+		if owned.has("echo_resonance"):
+			run_echo_bonus += 0.05
+		if owned.has("keen_hunt"):
+			run_projectile_radius_bonus += 0.08
 
 func add_title(text: String, size: int) -> void:
 	var label := Label.new()
@@ -1872,7 +2343,7 @@ func add_spacer(height: float) -> void:
 	spacer.custom_minimum_size.y = height
 	content.add_child(spacer)
 
-func add_button(text: String, action: Callable) -> Button:
+func add_button(text: String, action: Callable, button_parent: Control = null) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.custom_minimum_size = Vector2(0, 44)
@@ -1883,7 +2354,10 @@ func add_button(text: String, action: Callable) -> Button:
 	button.add_theme_stylebox_override("hover", button_style(Color("3b4b3e")))
 	button.add_theme_stylebox_override("pressed", button_style(Color("566347")))
 	button.pressed.connect(action)
-	content.add_child(button)
+	if button_parent == null:
+		content.add_child(button)
+	else:
+		button_parent.add_child(button)
 	return button
 
 func button_style(color: Color) -> StyleBoxFlat:
@@ -2000,7 +2474,7 @@ func start_dash() -> void:
 	player.rotation.y = atan2(-dash_direction.x, -dash_direction.z)
 	dash_timer = DASH_DURATION
 	dash_elapsed = 0.0
-	dash_cooldown_timer = DASH_COOLDOWN
+	dash_cooldown_timer = DASH_COOLDOWN * run_dash_cooldown_multiplier
 
 func update_dash_pose() -> void:
 	var progress := clampf(dash_elapsed / DASH_DURATION, 0.0, 1.0)
@@ -2062,6 +2536,24 @@ func reset_dash_pose() -> void:
 	bat_left_wing.rotation = Vector3.ZERO
 	bat_right_wing.rotation = Vector3.ZERO
 
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE):
+		return
+	match screen:
+		"developer":
+			close_developer_window()
+		"game":
+			show_screen("pause")
+		"pause":
+			show_screen("game")
+		"talents":
+			show_screen("menu")
+		"inventory":
+			show_screen("menu")
+		_:
+			return
+	get_viewport().set_input_as_handled()
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F1:
@@ -2069,16 +2561,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				close_developer_window()
 			else:
 				open_developer_window()
-			return
-		if screen == "developer" and event.keycode == KEY_ESCAPE:
-			close_developer_window()
-			return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-		if screen == "game":
-			show_screen("pause")
-			return
-		if screen == "pause":
-			show_screen("game")
 			return
 	if screen != "game": return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:
@@ -2101,9 +2583,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		camera_pitch = clampf(camera_pitch + event.relative.y * 0.005, deg_to_rad(12.0), deg_to_rad(68.0))
 		update_camera()
 		return
-	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE:
-			show_screen("menu")
 
 func begin_attack(target: Node3D) -> void:
 	if attack_busy or screen != "game":
@@ -2115,15 +2594,15 @@ func begin_attack(target: Node3D) -> void:
 		player.rotation.y = atan2(-facing.x, -facing.z)
 	if selected_character == "bat":
 		await perform_bat_flap()
-		await get_tree().create_timer(0.62).timeout
+		await get_tree().create_timer(0.62 / run_attack_rate_multiplier).timeout
 		attack_busy = false
 		return
 	var current := attack_index
 	attack_index = 1 - attack_index
 	await perform_swipe(current)
-	await get_tree().create_timer(SWIPE_GAP).timeout
+	await get_tree().create_timer(SWIPE_GAP / run_attack_rate_multiplier).timeout
 	await perform_swipe(1 - current)
-	await get_tree().create_timer(maxf(0.0, SWIPE_COOLDOWN - SWIPE_GAP)).timeout
+	await get_tree().create_timer(maxf(0.0, SWIPE_COOLDOWN - SWIPE_GAP) / run_attack_rate_multiplier).timeout
 	attack_busy = false
 
 func perform_swipe(which: int) -> void:
@@ -2157,15 +2636,16 @@ func perform_swipe(which: int) -> void:
 			follow = Vector3(0.70, -side * 1.02, -side * 0.14)
 	var tween := create_tween()
 	attack_animation_tween = tween
+	var duration_scale := 1.0 / run_attack_rate_multiplier
 	tween.set_trans(Tween.TRANS_CUBIC)
 	tween.set_ease(Tween.EASE_IN_OUT)
-	tween.tween_property(arm, "rotation", windup, 0.18)
+	tween.tween_property(arm, "rotation", windup, 0.18 * duration_scale)
 	tween.tween_callback(func(): activate_claw(claw, serial))
-	tween.tween_property(arm, "rotation", strike, 0.34)
-	tween.tween_property(arm, "rotation", follow, 0.14)
+	tween.tween_property(arm, "rotation", strike, 0.34 * duration_scale)
+	tween.tween_property(arm, "rotation", follow, 0.14 * duration_scale)
 	tween.tween_callback(func(): deactivate_claw(claw))
 	tween.set_ease(Tween.EASE_OUT)
-	tween.tween_property(arm, "rotation", start, 0.20)
+	tween.tween_property(arm, "rotation", start, 0.20 * duration_scale)
 	await tween.finished
 
 func perform_bat_flap() -> void:
@@ -2174,20 +2654,22 @@ func perform_bat_flap() -> void:
 	attack_animation_tween = flap
 	flap.set_trans(Tween.TRANS_CUBIC)
 	flap.set_ease(Tween.EASE_IN_OUT)
-	flap.tween_property(bat_left_wing, "rotation:z", -1.05, 0.27)
-	flap.parallel().tween_property(bat_right_wing, "rotation:z", 1.05, 0.27)
+	var duration_scale := 1.0 / run_attack_rate_multiplier
+	flap.tween_property(bat_left_wing, "rotation:z", -1.05, 0.27 * duration_scale)
+	flap.parallel().tween_property(bat_right_wing, "rotation:z", 1.05, 0.27 * duration_scale)
 	flap.tween_callback(launch_small_bat)
-	flap.tween_property(bat_left_wing, "rotation:z", 0.68, 0.31)
-	flap.parallel().tween_property(bat_right_wing, "rotation:z", -0.68, 0.31)
-	flap.tween_property(bat_left_wing, "rotation:z", 0.0, 0.28)
-	flap.parallel().tween_property(bat_right_wing, "rotation:z", 0.0, 0.28)
+	flap.tween_property(bat_left_wing, "rotation:z", 0.68, 0.31 * duration_scale)
+	flap.parallel().tween_property(bat_right_wing, "rotation:z", -0.68, 0.31 * duration_scale)
+	flap.tween_property(bat_left_wing, "rotation:z", 0.0, 0.28 * duration_scale)
+	flap.parallel().tween_property(bat_right_wing, "rotation:z", 0.0, 0.28 * duration_scale)
 	await flap.finished
 
 func launch_small_bat() -> void:
 	var current_dash_serial := dash_serial
 	var direction := -player.global_transform.basis.z.normalized()
 	launch_bat_projectile(direction)
-	if not profile["bat_talents"].has("echo_followup") or round_rng.randf() >= 0.15:
+	var echo_chance := (0.15 if profile["bat_talents"].has("echo_followup") else 0.0) + run_echo_bonus
+	if echo_chance <= 0.0 or round_rng.randf() >= minf(0.45, echo_chance):
 		return
 	await get_tree().create_timer(0.3).timeout
 	if screen != "game" or selected_character != "bat" or dash_serial != current_dash_serial:
@@ -2236,7 +2718,7 @@ func launch_bat_projectile(direction: Vector3) -> void:
 	var shape := SphereShape3D.new()
 	# A slightly wider contact volume follows the small bat's visible body and
 	# reaches the low dog collider while still requiring physical overlap.
-	shape.radius = 0.45
+	shape.radius = 0.45 * (1.0 + run_projectile_radius_bonus)
 	shape_node.shape = shape
 	hitbox.add_child(shape_node)
 	projectile.add_child(hitbox)
@@ -2245,7 +2727,7 @@ func launch_bat_projectile(direction: Vector3) -> void:
 	projectile.look_at(projectile.global_position + direction, Vector3.UP)
 	hitbox.body_entered.connect(_on_projectile_body_entered.bind(projectile))
 	hitbox.area_entered.connect(_on_projectile_area_entered.bind(projectile))
-	bat_projectiles.append({"node": projectile, "direction": direction, "life": 1.45, "hits": []})
+	bat_projectiles.append({"node": projectile, "direction": direction, "life": 1.45 * (1.0 + run_projectile_life_bonus), "hits": []})
 
 func update_bat_projectiles(delta: float) -> void:
 	for i in range(bat_projectiles.size() - 1, -1, -1):
@@ -2339,6 +2821,43 @@ func hit_enemy(target: Node, claw: Area3D, serial: int) -> void:
 		return
 	target.set_meta(hit_key, true)
 	damage_enemy(target, 1)
+	if selected_character == "zombie" and int(run_upgrade_ranks.get("rot_burst", 0)) > 0:
+		zombie_hits_since_burst += 1
+		var burst_rank := int(run_upgrade_ranks.get("rot_burst", 0))
+		var hits_per_burst := maxi(2, 6 - burst_rank)
+		if zombie_hits_since_burst >= hits_per_burst:
+			zombie_hits_since_burst = 0
+			trigger_rot_burst(target as Node3D, burst_rank)
+
+func trigger_rot_burst(origin: Node3D, rank: int) -> void:
+	if not is_instance_valid(origin):
+		return
+	var radius := 1.65 + float(rank - 1) * 0.28
+	var pulse := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.5
+	sphere.height = 1.0
+	pulse.mesh = sphere
+	var pulse_material := StandardMaterial3D.new()
+	pulse_material.albedo_color = Color(0.65, 0.12, 0.16, 0.34)
+	pulse_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pulse_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pulse_material.emission_enabled = true
+	pulse_material.emission = Color("9f303b")
+	pulse.material_override = pulse_material
+	add_child(pulse)
+	pulse.global_position = origin.global_position + Vector3(0, 0.9, 0)
+	pulse.scale = Vector3(0.25, 0.08, 0.25)
+	var pulse_tween := create_tween()
+	pulse_tween.tween_property(pulse, "scale", Vector3(radius * 2.0, 0.42, radius * 2.0), 0.24).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	pulse_tween.tween_callback(pulse.queue_free)
+	for enemy in get_tree().get_nodes_in_group("enemies"):
+		if enemy == origin or not (enemy is Node3D) or not is_instance_valid(enemy):
+			continue
+		var offset: Vector3 = enemy.global_position - origin.global_position
+		offset.y = 0.0
+		if offset.length() <= radius:
+			damage_enemy(enemy, 1)
 
 func update_hud() -> void:
 	if screen != "game": return
@@ -3959,7 +4478,7 @@ func damage_enemy(target: Node, amount: int) -> void:
 		away.y = 0.0
 		if away.length_squared() > 0.001:
 			away = away.normalized()
-			target.set_meta("knockback_velocity", away * 3.6)
+			target.set_meta("knockback_velocity", away * 3.6 * run_knockback_multiplier)
 			target.set_meta("knockback_time", 0.16)
 	if target.is_in_group("boss"):
 		boss_health = maxi(0, boss_health - amount)
@@ -4242,7 +4761,7 @@ func award_experience(amount: int) -> void:
 	while experience >= experience_to_next_level:
 		experience -= experience_to_next_level
 		character_level += 1
-		experience_to_next_level = 6 + (character_level - 1) * 3
+		experience_to_next_level = 8 + (character_level - 1) * 4
 		pending_level_choices += 1
 	if pending_level_choices > 0 and not level_choice_open:
 		open_level_up_choice()
