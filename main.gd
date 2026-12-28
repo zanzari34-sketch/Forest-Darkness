@@ -4,7 +4,7 @@ const WALK_SPEED := 4.0
 const TURN_SPEED := 10.0
 const SWIPE_GAP := 0.16
 const SWIPE_COOLDOWN := 0.32
-const AUTO_ATTACK_RANGE := 1.55
+const AUTO_ATTACK_RANGE := 2.55
 
 var player: CharacterBody3D
 var camera: Camera3D
@@ -375,57 +375,11 @@ func make_player() -> void:
 	zombie_visual.name = "ZombieModel"
 	player.add_child(zombie_visual)
 	var figure: Node3D = zombie_visual
+	make_zombie_variant(figure, 4)
 	var skin := material(Color("728768"), 0.92)
 	var skin_shadow := material(Color("4e604b"), 0.94)
-	var coat := material(Color("303b35"), 0.95)
-	var coat_light := material(Color("4b5143"), 0.98)
-	var leather := material(Color("372c27"), 0.9)
 	var bone := material(Color("c6b995"), 0.76)
 	var metal := material(Color("777b68"), 0.62)
-	var eye := material(Color("d3a454"), 0.35, true)
-	var shadow := material(Color("20251f"), 0.9)
-	# A tapered rib cage under a torn, layered coat gives the silhouette a clear waist and shoulders.
-	var chest := CylinderMesh.new()
-	chest.top_radius = 0.34
-	chest.bottom_radius = 0.43
-	chest.height = 0.92
-	var torso := MeshInstance3D.new()
-	torso.mesh = chest
-	torso.position = Vector3(0, 0.98, 0.015)
-	torso.material_override = coat
-	figure.add_child(torso)
-	add_box(figure, Vector3(0, 1.30, -0.015), Vector3(0.69, 0.18, 0.43), coat_light)
-	# Layered, uneven coat panels and a visible belt.
-	add_box(figure, Vector3(-0.22, 0.53, 0.05), Vector3(0.28, 0.65, 0.34), coat_light, Vector3(0, 0, -0.08))
-	add_box(figure, Vector3(0.20, 0.55, 0.04), Vector3(0.30, 0.59, 0.34), coat, Vector3(0, 0, 0.06))
-	add_box(figure, Vector3(0.02, 0.42, 0.05), Vector3(0.27, 0.40, 0.31), leather, Vector3(0, 0, -0.07))
-	add_box(figure, Vector3(0, 0.72, -0.235), Vector3(0.67, 0.12, 0.055), leather)
-	add_box(figure, Vector3(0, 0.72, -0.275), Vector3(0.12, 0.14, 0.035), metal)
-	add_box(figure, Vector3(-0.26, 0.88, -0.245), Vector3(0.10, 0.22, 0.035), coat_light, Vector3(0, 0, -0.25))
-	add_box(figure, Vector3(0.26, 0.92, -0.245), Vector3(0.10, 0.18, 0.035), coat_light, Vector3(0, 0, 0.30))
-	# Separate thighs, knees, shin wraps and heavy boots.
-	for side in [-1, 1]:
-		var x: float = side * 0.20
-		add_capsule(figure, Vector3(x, 0.35, 0.01), 0.15, 0.62, coat)
-		add_ball(figure, Vector3(x, 0.18, -0.015), Vector3(0.16, 0.13, 0.16), leather)
-		add_box(figure, Vector3(x, 0.09, -0.11), Vector3(0.29, 0.18, 0.43), leather, Vector3(0, 0, side * -0.03))
-		add_box(figure, Vector3(x, 0.32, -0.035), Vector3(0.31, 0.07, 0.32), coat_light, Vector3(0, 0, side * 0.05))
-	# Neck, shaped skull, brow ridge, jaw, torn ear and asymmetric eyes.
-	add_capsule(figure, Vector3(0, 1.42, 0.02), 0.14, 0.28, skin_shadow)
-	add_ball(figure, Vector3(0, 1.70, -0.005), Vector3(0.36, 0.40, 0.34), skin)
-	add_ball(figure, Vector3(-0.31, 1.67, 0.025), Vector3(0.10, 0.16, 0.11), skin_shadow)
-	add_ball(figure, Vector3(0.31, 1.69, 0.015), Vector3(0.09, 0.12, 0.10), skin)
-	add_box(figure, Vector3(0, 1.47, -0.255), Vector3(0.40, 0.18, 0.20), skin_shadow, Vector3(0.12, 0, 0))
-	add_box(figure, Vector3(-0.15, 1.76, -0.295), Vector3(0.14, 0.075, 0.07), skin_shadow, Vector3(0, 0, -0.10))
-	add_box(figure, Vector3(0.14, 1.75, -0.292), Vector3(0.12, 0.06, 0.07), skin_shadow, Vector3(0, 0, 0.08))
-	add_ball(figure, Vector3(-0.15, 1.68, -0.326), Vector3(0.073, 0.065, 0.045), eye)
-	add_ball(figure, Vector3(0.15, 1.67, -0.32), Vector3(0.045, 0.047, 0.035), shadow)
-	add_box(figure, Vector3(-0.055, 1.54, -0.34), Vector3(0.12, 0.055, 0.045), bone, Vector3(0, 0, -0.12))
-	add_box(figure, Vector3(0.09, 1.50, -0.325), Vector3(0.09, 0.05, 0.05), shadow, Vector3(0, 0, 0.15))
-	add_box(figure, Vector3(-0.19, 1.89, -0.11), Vector3(0.22, 0.10, 0.18), coat_light, Vector3(0, 0, -0.25))
-	# Shoulder caps and arm sockets stay independent so future inventory parts can replace each hand.
-	add_ball(figure, Vector3(-0.48, 1.27, 0), Vector3(0.23, 0.24, 0.23), coat_light)
-	add_ball(figure, Vector3(0.48, 1.27, 0), Vector3(0.23, 0.24, 0.23), skin_shadow)
 	left_arm = make_arm(figure, Vector3(-0.50, 1.26, 0), skin, skin_shadow, true)
 	right_arm = make_arm(figure, Vector3(0.50, 1.26, 0), skin, bone, false)
 	left_claw = make_claw_area(left_arm, "LeftClaw", metal, bone)
@@ -437,6 +391,67 @@ func make_player() -> void:
 	camera.current = true
 	add_child(camera)
 	update_camera()
+
+func make_zombie_variant(figure: Node3D, variant: int) -> void:
+	# Five silhouettes are supported: hulking brute, thin ghoul, armored guard,
+	# moss corpse, and the selected ragged grave-raider with the clearest face.
+	var skin := material([Color("65765d"), Color("7e8d70"), Color("63725f"), Color("657d66"), Color("728768")][variant])
+	var coat := material([Color("262f30"), Color("343b39"), Color("303638"), Color("2e3931"), Color("293630")][variant])
+	var cloth := material(Color("515849"))
+	var leather := material(Color("382e28"))
+	var bone := material(Color("c6b995"))
+	var eye := material(Color("dfaa4f"), 0.35, true)
+	var dark := material(Color("20251f"))
+	# Distinct boots and legs, with an asymmetrical torn coat hem.
+	for side in [-1, 1]:
+		var x: float = side * 0.19
+		add_capsule(figure, Vector3(x, 0.35, 0.02), 0.14, 0.60, coat)
+		add_box(figure, Vector3(x, 0.10, -0.11), Vector3(0.28, 0.18, 0.40), leather)
+		add_box(figure, Vector3(x, 0.31, -0.04), Vector3(0.28, 0.07, 0.30), cloth)
+	# Tapered chest and waist leave separation between torso, arms and head.
+	var ribcage := CylinderMesh.new()
+	ribcage.top_radius = 0.30
+	ribcage.bottom_radius = 0.39
+	ribcage.height = 0.78
+	var torso := MeshInstance3D.new()
+	torso.mesh = ribcage
+	torso.material_override = coat
+	torso.position = Vector3(0, 0.99, 0.02)
+	figure.add_child(torso)
+	add_box(figure, Vector3(-0.21, 0.53, -0.02), Vector3(0.27, 0.52, 0.30), cloth, Vector3(0, 0, -0.08))
+	add_box(figure, Vector3(0.20, 0.55, -0.02), Vector3(0.27, 0.47, 0.30), coat, Vector3(0, 0, 0.08))
+	add_box(figure, Vector3(0, 0.72, -0.205), Vector3(0.60, 0.10, 0.06), leather)
+	add_box(figure, Vector3(0.02, 0.72, -0.245), Vector3(0.12, 0.13, 0.035), bone)
+	# Neck, readable skull, projecting jaw, cheek, one bright eye and one dead socket.
+	add_capsule(figure, Vector3(0, 1.43, 0.01), 0.13, 0.24, skin)
+	add_ball(figure, Vector3(0, 1.68, -0.015), Vector3(0.30, 0.34, 0.28), skin)
+	add_ball(figure, Vector3(-0.26, 1.65, 0.015), Vector3(0.09, 0.13, 0.10), material(Color("455440")))
+	add_box(figure, Vector3(0.01, 1.48, -0.245), Vector3(0.34, 0.15, 0.15), material(Color("4c5946")), Vector3(0.10, 0, 0))
+	add_box(figure, Vector3(-0.13, 1.73, -0.255), Vector3(0.13, 0.065, 0.055), material(Color("414d3e")), Vector3(0, 0, -0.12))
+	add_box(figure, Vector3(0.13, 1.72, -0.252), Vector3(0.12, 0.06, 0.05), material(Color("414d3e")), Vector3(0, 0, 0.1))
+	add_ball(figure, Vector3(-0.13, 1.66, -0.286), Vector3(0.067, 0.06, 0.04), eye)
+	add_ball(figure, Vector3(0.13, 1.65, -0.281), Vector3(0.045, 0.043, 0.03), dark)
+	add_box(figure, Vector3(-0.04, 1.51, -0.29), Vector3(0.10, 0.045, 0.04), bone, Vector3(0, 0, -0.12))
+	add_box(figure, Vector3(0.09, 1.49, -0.285), Vector3(0.08, 0.04, 0.04), dark)
+	# Small shoulder armor and ragged cloth define the silhouette without stacking slabs.
+	add_ball(figure, Vector3(-0.46, 1.24, 0), Vector3(0.21, 0.22, 0.22), cloth)
+	add_ball(figure, Vector3(0.46, 1.24, 0), Vector3(0.20, 0.22, 0.22), material(Color("455440")))
+	add_box(figure, Vector3(-0.23, 0.39, -0.17), Vector3(0.18, 0.31, 0.05), cloth, Vector3(0, 0, -0.18))
+	if variant == 0:
+		add_ball(figure, Vector3(0, 1.47, 0.03), Vector3(0.40, 0.34, 0.36), coat)
+	elif variant == 1:
+		add_box(figure, Vector3(0, 0.92, -0.25), Vector3(0.50, 0.58, 0.08), leather)
+	elif variant == 2:
+		add_box(figure, Vector3(0, 1.05, -0.23), Vector3(0.50, 0.42, 0.06), material(Color("57594f")))
+	elif variant == 3:
+		add_ball(figure, Vector3(-0.35, 1.35, 0), Vector3(0.29, 0.20, 0.26), material(Color("59644a")))
+	else:
+		# Selected grave-raider: exposed ribs on one side, torn collar on the other.
+		for rib_index in range(3):
+			var rib_y := 1.00 + float(rib_index) * 0.105
+			add_box(figure, Vector3(-0.16, rib_y, -0.307), Vector3(0.17, 0.035, 0.035), bone, Vector3(0, 0, -0.08))
+		add_box(figure, Vector3(0.22, 1.08, -0.255), Vector3(0.10, 0.30, 0.045), cloth, Vector3(0, 0, 0.24))
+		add_ball(figure, Vector3(0.36, 1.31, -0.015), Vector3(0.10, 0.09, 0.10), material(Color("63704f")))
 
 func make_arm(parent: Node3D, offset: Vector3, arm_mat: Material, hand_mat: Material, left: bool) -> Node3D:
 	var pivot := Node3D.new()
@@ -567,9 +582,9 @@ func make_claw_area(parent: Node3D, node_name: String, claw_mat: Material, tip_m
 	var shape := BoxShape3D.new()
 	# Generous palm-and-claw volume: enough to register a visible swipe, still
 	# physically attached to the hand rather than a distance-based attack.
-	shape.size = Vector3(0.72, 0.38, 0.78)
+	shape.size = Vector3(0.86, 0.48, 1.02)
 	shape_node.shape = shape
-	shape_node.position = Vector3(0, -0.72, -0.55)
+	shape_node.position = Vector3(0, -0.70, -0.66)
 	claw.add_child(shape_node)
 	parent.add_child(claw)
 	add_box(claw, Vector3(0, -0.72, -0.22), Vector3(0.34, 0.27, 0.20), claw_mat)
@@ -577,7 +592,7 @@ func make_claw_area(parent: Node3D, node_name: String, claw_mat: Material, tip_m
 	for i in range(4):
 		var spread := float(i) - 1.5
 		var x := spread * 0.105
-		var length := 0.27 - absf(spread) * 0.025
+		var length := 0.31 - absf(spread) * 0.025
 		add_ball(claw, Vector3(x, -0.72, -0.34), Vector3(0.095, 0.10, 0.10), claw_mat)
 		add_capsule(claw, Vector3(x + spread * 0.018, -0.72, -0.47), 0.052, length, claw_mat)
 		var talon := MeshInstance3D.new()
@@ -587,7 +602,7 @@ func make_claw_area(parent: Node3D, node_name: String, claw_mat: Material, tip_m
 		claw_mesh.height = 0.25
 		talon.mesh = claw_mesh
 		talon.material_override = tip_mat
-		talon.position = Vector3(x + spread * 0.035, -0.72, -0.70)
+		talon.position = Vector3(x + spread * 0.035, -0.72, -0.75)
 		talon.rotation.x = -deg_to_rad(90)
 		talon.rotation.y = -spread * 0.12
 		claw.add_child(talon)
@@ -1202,13 +1217,18 @@ func _physics_process(delta: float) -> void:
 	var move := Basis(Vector3.UP, camera_yaw) * Vector3(input.x, 0, input.y)
 	player.velocity = move * WALK_SPEED
 	player.move_and_slide()
-	if move.length() > 0.05 and not attack_busy:
+	var nearest_target := find_enemy_nearby()
+	if attack_busy and nearest_target != null:
+		var toward_target: Vector3 = nearest_target.global_position - player.global_position
+		if toward_target.length_squared() > 0.001:
+			var attack_facing := atan2(-toward_target.x, -toward_target.z)
+			player.rotation.y = lerp_angle(player.rotation.y, attack_facing, TURN_SPEED * 1.8 * delta)
+	elif move.length() > 0.05:
 		var target_rotation := atan2(-move.x, -move.z)
 		player.rotation.y = lerp_angle(player.rotation.y, target_rotation, TURN_SPEED * delta)
 	if not attack_busy:
-		var nearby := find_enemy_nearby()
-		if nearby != null:
-			begin_attack(nearby)
+		if nearest_target != null:
+			begin_attack(nearest_target)
 	update_camera()
 	update_bat_projectiles(delta)
 	update_waves(delta)
@@ -1476,52 +1496,95 @@ func spawn_edge_position(min_distance: float) -> Vector3:
 
 func spawn_peasant() -> void:
 	var enemy := CharacterBody3D.new()
-	enemy.name = "PitchforkPeasant"
+	enemy.name = "ShortPitchforkPeasant"
 	enemy.add_to_group("enemies")
 	enemy.add_to_group("peasants")
 	enemy.set_meta("health", 2)
 	enemy.set_meta("attack_clock", round_rng.randf_range(0.2, 0.8))
 	var body_shape := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
-	capsule.radius = 0.38
-	capsule.height = 1.75
+	capsule.radius = 0.32
+	capsule.height = 1.55
 	body_shape.shape = capsule
-	body_shape.position.y = 0.88
+	body_shape.position.y = 0.77
 	enemy.add_child(body_shape)
-	var shirt := material(Color("79543a"))
-	var pants := material(Color("40322b"))
-	var skin := material(Color("bf8d62"))
-	var straw := material(Color("c7a350"))
-	add_capsule(enemy, Vector3(0, 1.0, 0), 0.36, 0.92, shirt)
-	add_ball(enemy, Vector3(0, 1.72, 0), Vector3(0.32, 0.33, 0.30), skin)
-	add_ball(enemy, Vector3(0, 2.04, 0), Vector3(0.48, 0.10, 0.42), straw)
-	add_ball(enemy, Vector3(0, 2.16, 0), Vector3(0.31, 0.16, 0.29), straw)
-	add_capsule(enemy, Vector3(-0.19, 0.39, 0), 0.13, 0.68, pants)
-	add_capsule(enemy, Vector3(0.19, 0.39, 0), 0.13, 0.68, pants)
-	add_capsule(enemy, Vector3(0.52, 1.18, 0), 0.10, 0.68, shirt)
-	var fork := MeshInstance3D.new()
-	var pole := CylinderMesh.new()
-	pole.top_radius = 0.035
-	pole.bottom_radius = 0.055
-	pole.height = 1.45
-	fork.mesh = pole
-	fork.material_override = material(Color("68452b"))
-	fork.position = Vector3(0.63, 1.18, -0.02)
-	fork.rotation.z = deg_to_rad(-22)
-	enemy.add_child(fork)
-	for tine in range(3):
-		var point := MeshInstance3D.new()
-		var tine_mesh := CylinderMesh.new()
-		tine_mesh.top_radius = 0.012
-		tine_mesh.bottom_radius = 0.026
-		tine_mesh.height = 0.44
-		point.mesh = tine_mesh
-		point.material_override = material(Color("aaa28a"))
-		point.position = Vector3(0.76 + float(tine - 1) * 0.14, 1.87, -0.02)
-		point.rotation.z = deg_to_rad(-8)
-		enemy.add_child(point)
+	make_peasant_variant(enemy, 2)
 	enemy.position = spawn_edge_position(18.0)
 	add_child(enemy)
+
+func make_peasant_variant(parent: Node3D, variant: int) -> void:
+	# Three readable design directions: 0) broad smock, 1) hooded reaper,
+	# 2) compact field worker with vest. Variant 2 is selected for clear limbs/weapon.
+	var shirt_colors := [Color("806246"), Color("514956"), Color("7a6342")]
+	var trouser_colors := [Color("3b3028"), Color("292b36"), Color("39332c")]
+	var shirt := material(shirt_colors[variant])
+	var pants := material(trouser_colors[variant])
+	var vest := material(Color("35443a"))
+	var skin := material(Color("bb865e"))
+	var straw := material(Color("c7a350"))
+	var straw_shadow := material(Color("8a6b36"))
+	var boot := material(Color("302721"))
+	var shaft := material(Color("68452b"))
+	var iron := material(Color("aaa999"), 0.42)
+	# Short proportions: boots, tapered trousers, compact shirt, neck and head.
+	add_capsule(parent, Vector3(-0.13, 0.27, 0), 0.105, 0.46, pants)
+	add_capsule(parent, Vector3(0.13, 0.27, 0), 0.105, 0.46, pants)
+	add_box(parent, Vector3(-0.13, 0.10, -0.045), Vector3(0.22, 0.14, 0.34), boot)
+	add_box(parent, Vector3(0.13, 0.10, -0.045), Vector3(0.22, 0.14, 0.34), boot)
+	add_capsule(parent, Vector3(0, 0.79, 0.02), 0.27, 0.72, shirt)
+	add_box(parent, Vector3(0, 0.79, -0.255), Vector3(0.36, 0.43, 0.055), vest)
+	add_box(parent, Vector3(0, 0.58, -0.29), Vector3(0.39, 0.075, 0.07), straw_shadow)
+	add_capsule(parent, Vector3(0, 1.22, 0.015), 0.09, 0.22, skin)
+	add_ball(parent, Vector3(0, 1.39, -0.015), Vector3(0.25, 0.26, 0.23), skin)
+	add_ball(parent, Vector3(0, 1.48, -0.20), Vector3(0.18, 0.07, 0.06), material(Color("453328")))
+	add_ball(parent, Vector3(-0.10, 1.42, -0.221), Vector3(0.035, 0.035, 0.025), material(Color("211c19")))
+	add_ball(parent, Vector3(0.10, 1.42, -0.221), Vector3(0.035, 0.035, 0.025), material(Color("211c19")))
+	# Straw hat has a broad brim, raised crown, woven band and small stitch marks.
+	add_ball(parent, Vector3(0, 1.59, 0), Vector3(0.42, 0.075, 0.34), straw)
+	add_ball(parent, Vector3(0, 1.69, 0.015), Vector3(0.27, 0.15, 0.24), straw)
+	add_box(parent, Vector3(0, 1.63, -0.01), Vector3(0.34, 0.045, 0.25), straw_shadow)
+	# Both arms are visible. The free arm reaches forward; weapon arm grips the haft.
+	add_capsule(parent, Vector3(-0.36, 0.96, -0.06), 0.115, 0.45, shirt)
+	add_capsule(parent, Vector3(-0.39, 0.70, -0.18), 0.09, 0.34, shirt)
+	add_ball(parent, Vector3(-0.40, 0.52, -0.23), Vector3(0.095, 0.10, 0.08), skin)
+	add_capsule(parent, Vector3(0.36, 0.98, -0.02), 0.115, 0.43, shirt)
+	add_capsule(parent, Vector3(0.40, 0.78, -0.18), 0.09, 0.32, shirt)
+	add_ball(parent, Vector3(0.42, 0.62, -0.31), Vector3(0.10, 0.11, 0.10), skin)
+	# Three fork prototypes: straight pitchfork, curved harvest fork, heavy field fork.
+	# The selected field fork uses a visible crossbar and three separated steel prongs.
+	var fork := Node3D.new()
+	fork.position = Vector3(0.42, 0.87, -0.36)
+	fork.rotation.z = deg_to_rad(-18)
+	parent.add_child(fork)
+	var pole := CylinderMesh.new()
+	pole.top_radius = 0.028
+	pole.bottom_radius = 0.045
+	pole.height = 1.10
+	var pole_mesh := MeshInstance3D.new()
+	pole_mesh.mesh = pole
+	pole_mesh.material_override = shaft
+	fork.add_child(pole_mesh)
+	var crossbar := CylinderMesh.new()
+	crossbar.top_radius = 0.035
+	crossbar.bottom_radius = 0.035
+	crossbar.height = 0.42
+	var crossbar_mesh := MeshInstance3D.new()
+	crossbar_mesh.mesh = crossbar
+	crossbar_mesh.material_override = iron
+	crossbar_mesh.position.y = 0.58
+	crossbar_mesh.rotation.z = deg_to_rad(90)
+	fork.add_child(crossbar_mesh)
+	for tine_index in range(3):
+		var tine_x := (float(tine_index) - 1.0) * 0.14
+		var tine := CylinderMesh.new()
+		tine.top_radius = 0.012
+		tine.bottom_radius = 0.028
+		tine.height = 0.35
+		var tine_mesh := MeshInstance3D.new()
+		tine_mesh.mesh = tine
+		tine_mesh.material_override = iron
+		tine_mesh.position = Vector3(tine_x, 0.77, 0)
+		fork.add_child(tine_mesh)
 
 func update_peasants(delta: float) -> void:
 	if screen != "game": return
