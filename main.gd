@@ -104,10 +104,7 @@ var round_rng := RandomNumberGenerator.new()
 var boss: CharacterBody3D
 var boss_health := 20
 var boss_max_health := 20
-<<<<<<< HEAD
 var boss_title := "КОРОЛЕВСКИЙ ВЕПРЬ"
-=======
->>>>>>> a7657eec1460f528c3badccf44e78ab9df7086d0
 var boss_state := ""
 var boss_state_timer := 0.0
 var boss_contact_cooldown := 0.0
@@ -2358,11 +2355,7 @@ func update_hud() -> void:
 		round_label.text = "%s · Босс-волна" % String(DIFFICULTY_NAMES[selected_difficulty])
 	boss_panel.visible = is_instance_valid(boss)
 	if is_instance_valid(boss):
-<<<<<<< HEAD
 		boss_health_label.text = "%s · %d / %d" % [boss_title, boss_health, boss_max_health]
-=======
-		boss_health_label.text = "КОРОЛЕВСКИЙ ВЕПРЬ · %d / %d" % [boss_health, boss_max_health]
->>>>>>> a7657eec1460f528c3badccf44e78ab9df7086d0
 		boss_health_bar.max_value = boss_max_health
 		boss_health_bar.value = boss_health
 
@@ -2379,7 +2372,7 @@ func update_waves(delta: float) -> void:
 			# Preserve each round's enemy mix as the total spawn count grows.
 			var remaining_spawns := quota - round_spawned
 			var slingshot_quota := maxi(1, roundi(float(quota) / 3.0)) if current_round == 2 else roundi(float(quota) * 0.20)
-			var dog_quota := 0 if current_round == 2 else roundi(float(quota) * (8.0 / 30.0))
+			var dog_quota := 0 if current_round == 2 or selected_map == "desert" else roundi(float(quota) * (8.0 / 30.0))
 			var slingshots_left := maxi(0, slingshot_quota - round_slingshot_spawned)
 			var dogs_left := maxi(0, dog_quota - round_dogs_spawned)
 			var spawn_roll := round_rng.randi_range(0, remaining_spawns - 1)
@@ -2488,7 +2481,6 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 	enemy.position = spawn_edge_position(18.0)
 	add_child(enemy)
 
-<<<<<<< HEAD
 func spawn_desert_mob(is_snake: bool, is_debug_spawn: bool = false) -> void:
 	var spawn_roll := round_rng.randf()
 	var is_super_rare := spawn_roll < 0.10
@@ -2503,7 +2495,7 @@ func spawn_desert_mob(is_snake: bool, is_debug_spawn: bool = false) -> void:
 		var trait_index := round_rng.randi_range(0, available_traits.size() - 1)
 		rare_traits.append(available_traits[trait_index])
 	var base_health := 2 if is_snake else 3
-	var health := base_health * (4 if is_super_rare else (2 if is_rare_miniboss else 1))
+	var health := scaled_enemy_health(base_health * (4 if is_super_rare else (2 if is_rare_miniboss else 1)))
 	var enemy := CharacterBody3D.new()
 	enemy.name = "DesertSerpentBoss" if is_snake and is_super_rare else ("DesertScorpionBoss" if is_super_rare else ("DesertSerpentMiniBoss" if is_snake and is_rare_miniboss else ("DesertScorpionMiniBoss" if is_rare_miniboss else ("DesertSerpent" if is_snake else "DesertScorpion"))))
 	enemy.add_to_group("enemies")
@@ -2524,10 +2516,10 @@ func spawn_desert_mob(is_snake: bool, is_debug_spawn: bool = false) -> void:
 	enemy.set_meta("max_health", health)
 	enemy.set_meta("experience_tier", "boss" if is_super_rare else ("mini_boss" if is_rare_miniboss else "common"))
 	enemy.set_meta("experience_value", 12 if is_super_rare else (5 if is_rare_miniboss else 1))
-	enemy.set_meta("contact_damage", 4 if is_super_rare else (2 if is_rare_miniboss else 1))
-	enemy.set_meta("move_speed_multiplier", 1.5 if rare_traits.has("speed") else 1.0)
-	enemy.set_meta("attack_interval", 0.82 if rare_traits.has("speed") else 1.25)
-	enemy.set_meta("attack_clock", round_rng.randf_range(0.5, 1.2))
+	enemy.set_meta("contact_damage", scaled_enemy_damage(4 if is_super_rare else (2 if is_rare_miniboss else 1)))
+	enemy.set_meta("move_speed_multiplier", (1.5 if rare_traits.has("speed") else 1.0) * enemy_speed_multiplier())
+	enemy.set_meta("attack_interval", (0.82 if rare_traits.has("speed") else 1.25) / enemy_speed_multiplier())
+	enemy.set_meta("attack_clock", round_rng.randf_range(0.5, 1.2) / enemy_speed_multiplier())
 	enemy.set_meta("resurrected", false)
 	enemy.set_meta("resurrection_animating", false)
 	enemy.set_meta("desert_anim_clock", round_rng.randf_range(0.0, TAU))
@@ -2672,7 +2664,7 @@ func make_desert_snake_model(parent: Node3D, rare_traits: Array[String], is_supe
 	add_ball(head, Vector3(-0.18, 0.10, -0.28), Vector3(0.07, 0.08, 0.06), eye_mat)
 	add_ball(head, Vector3(0.18, 0.10, -0.28), Vector3(0.07, 0.08, 0.06), eye_mat)
 	return {"segments": segments, "head": head}
-=======
+
 func spawn_dog(is_debug_spawn: bool = false) -> void:
 	var dog := CharacterBody3D.new()
 	dog.name = "StrayDog"
@@ -2707,7 +2699,6 @@ func spawn_dog(is_debug_spawn: bool = false) -> void:
 	make_dog_variant(dog, DOG_MODEL_VARIANT)
 	dog.position = spawn_edge_position(18.0)
 	add_child(dog)
->>>>>>> 12df81964a12680b5034272a8736efcb5e482df6
 
 func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = false, is_demon: bool = false, rare_traits: Array[String] = []) -> void:
 	# Three readable design directions: 0) broad smock, 1) hooded reaper,
@@ -3180,7 +3171,6 @@ func update_peasants(delta: float) -> void:
 		update_miniboss_fire_trail(enemy, delta)
 	if player_health <= 0: finish_run(false)
 
-<<<<<<< HEAD
 func update_desert_mob(enemy: CharacterBody3D, delta: float) -> void:
 	var toward: Vector3 = player.global_position - enemy.global_position
 	toward.y = 0.0
@@ -3378,7 +3368,7 @@ func update_player_poison(delta: float) -> void:
 		poison_ticks_remaining -= 1
 		poison_tick_clock = 1.0
 		damage_player(1)
-=======
+
 func update_dog(enemy: CharacterBody3D, toward: Vector3, distance: float, delta: float) -> void:
 	if bool(enemy.get_meta("dog_attacking", false)):
 		enemy.velocity = Vector3.ZERO
@@ -3500,7 +3490,6 @@ func apply_dog_bite_hit(enemy: CharacterBody3D, serial: int) -> void:
 		if result.get("collider") == player:
 			damage_player(int(enemy.get_meta("contact_damage", 1)))
 			return
->>>>>>> 12df81964a12680b5034272a8736efcb5e482df6
 
 func update_bubble_shield(enemy: CharacterBody3D, delta: float) -> void:
 	var rare_traits: Array = enemy.get_meta("rare_traits", [])
@@ -4208,16 +4197,11 @@ func spawn_boss() -> void:
 	pig.position = spawn_edge_position(20.0)
 	add_child(pig)
 	boss = pig
-<<<<<<< HEAD
-	boss_health = 20
-	boss_max_health = 20
-	boss_title = "КОРОЛЕВСКИЙ ВЕПРЬ"
-=======
 	boss_max_health = scaled_enemy_health(20)
 	boss_health = boss_max_health
+	boss_title = "КОРОЛЕВСКИЙ ВЕПРЬ"
 	boss_health_bar.max_value = boss_max_health
 	boss_health_bar.value = boss_health
->>>>>>> a7657eec1460f528c3badccf44e78ab9df7086d0
 	boss_state = "approach"
 	boss_state_timer = 2.0 / enemy_speed_multiplier()
 	boss_ability_index = 0
@@ -4314,8 +4298,8 @@ func spawn_solar_ifrit() -> void:
 	ifrit.position = spawn_edge_position(20.0)
 	add_child(ifrit)
 	boss = ifrit
-	boss_health = 48
-	boss_max_health = 48
+	boss_max_health = scaled_enemy_health(48)
+	boss_health = boss_max_health
 	boss_title = "СОЛНЕЧНЫЙ ИФРИТ"
 	boss_state = "ranged"
 	boss_state_timer = 0.0
@@ -4354,7 +4338,7 @@ func update_solar_ifrit(delta: float) -> void:
 			spawn_miniboss_fire_trail(boss.global_position + Vector3(0, 0.05, 0))
 		boss.set_meta("ifrit_dash_trail_clock", trail_clock)
 		if not bool(boss.get_meta("ifrit_dash_hit", false)) and boss.global_position.distance_to(player.global_position) < 1.8:
-			damage_player(3)
+			damage_player(scaled_enemy_damage(3))
 			boss.set_meta("ifrit_dash_hit", true)
 		boss.set_meta("ifrit_dash_timer", dash_time)
 		if dash_time <= 0.0:
@@ -4380,7 +4364,7 @@ func update_solar_ifrit(delta: float) -> void:
 			if fire_clock <= 0.0 and distance < 24.0:
 				var origin := boss.global_position + Vector3(0, 2.05, 0) - boss.global_transform.basis.z * 0.5
 				var aim: Vector3 = player.global_position + Vector3(0, 0.75, 0) - origin
-				launch_hostile_projectile(origin, aim.normalized(), "ifrit_fire", 2)
+				launch_hostile_projectile(origin, aim.normalized(), "ifrit_fire", scaled_enemy_damage(2))
 				fire_clock = 1.25
 			if tornado_clock <= 0.0:
 				spawn_ifrit_tornadoes()
@@ -4445,7 +4429,7 @@ func spawn_ifrit_tornadoes() -> void:
 func _on_ifrit_tornado_body_entered(body: Node3D, tornado: Area3D) -> void:
 	if body != player or not is_instance_valid(tornado) or bool(tornado.get_meta("hit_player", false)): return
 	tornado.set_meta("hit_player", true)
-	damage_player(2)
+	damage_player(scaled_enemy_damage(2))
 
 func update_fire_tornadoes(delta: float) -> void:
 	for i in range(fire_tornadoes.size() - 1, -1, -1):
