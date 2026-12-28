@@ -1461,6 +1461,23 @@ func unlock_talent(character_id: String, talent_id: String, cost: int) -> void:
 	save_profile()
 	show_talent_tree(character_id)
 
+func refund_talent(character_id: String, talent_id: String, cost: int) -> void:
+	var xp_key := "zombie_meta_xp" if character_id == "zombie" else "bat_meta_xp"
+	var talents_key := "zombie_talents" if character_id == "zombie" else "bat_talents"
+	var owned: Array = profile[talents_key]
+	var talent_index := owned.find(talent_id)
+	if talent_index < 0:
+		return
+	owned.remove_at(talent_index)
+	profile[talents_key] = owned
+	profile[xp_key] = int(profile[xp_key]) + cost
+	save_profile()
+	show_talent_tree(character_id)
+
+func _on_talent_node_gui_input(event: InputEvent, character_id: String, talent_id: String, cost: int) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+		refund_talent(character_id, talent_id, cost)
+
 func build_talent_tree_screen(view_size: Vector2) -> void:
 	add_title("ДРЕВО ТАЛАНТОВ", 27)
 	var hero_row := HBoxContainer.new()
@@ -1479,8 +1496,10 @@ func build_talent_tree_screen(view_size: Vector2) -> void:
 	hero_row.add_child(bat_tab)
 	for tab in [zombie_tab, bat_tab]:
 		tab.add_theme_color_override("font_color", Color("edf0e3"))
-		tab.add_theme_stylebox_override("normal", button_style(Color("29362f")))
-		tab.add_theme_stylebox_override("hover", button_style(Color("3b4b3e")))
+		var is_selected: bool = (tab == zombie_tab and talent_tree_character == "zombie") or (tab == bat_tab and talent_tree_character == "bat")
+		tab.add_theme_stylebox_override("normal", button_style(Color("202821") if is_selected else Color("29362f")))
+		tab.add_theme_stylebox_override("hover", button_style(Color("303a31") if is_selected else Color("3b4b3e")))
+		tab.add_theme_stylebox_override("pressed", button_style(Color("1b221c") if is_selected else Color("29362f")))
 	var graph := Control.new()
 	graph.name = "TalentTreeGraph"
 	var graph_size := Vector2(maxf(500.0, minf(1100.0, view_size.x - 140.0)), maxf(240.0, minf(400.0, view_size.y - 230.0)))
@@ -1531,7 +1550,7 @@ func layout_talent_tree(graph: Control) -> void:
 	var is_unlocked: bool = profile[talents_key].has(talent_id)
 	var passive_name := "ГНИЮЩАЯ СТОЙКОСТЬ" if talent_tree_character == "zombie" else "ЭХО КРЫЛА"
 	var passive_cost := 100
-	add_talent_node(graph, center, Vector2(66, 66), "✦" if is_unlocked else "◇", is_unlocked, true, func(): unlock_talent(talent_tree_character, talent_id, passive_cost))
+	add_talent_node(graph, center, Vector2(66, 66), "✦" if is_unlocked else "◇", is_unlocked, true, func(): unlock_talent(talent_tree_character, talent_id, passive_cost), talent_tree_character, talent_id, passive_cost)
 	var core_label := Label.new()
 	core_label.text = passive_name
 	core_label.position = Vector2(center.x - 115.0, center.y + 38.0)
@@ -1564,7 +1583,7 @@ func add_talent_link(parent: Control, from: Vector2, to: Vector2) -> void:
 	line.rotation = direction.angle()
 	parent.add_child(line)
 
-func add_talent_node(parent: Control, center: Vector2, node_size: Vector2, title: String, unlocked: bool, is_core: bool, action: Callable) -> void:
+func add_talent_node(parent: Control, center: Vector2, node_size: Vector2, title: String, unlocked: bool, is_core: bool, action: Callable, character_id := "", talent_id := "", cost := 0) -> void:
 	var node := Button.new()
 	node.position = center - node_size * 0.5
 	node.size = node_size
@@ -1590,8 +1609,9 @@ func add_talent_node(parent: Control, center: Vector2, node_size: Vector2, title
 	node.add_theme_stylebox_override("disabled", normal)
 	node.add_theme_color_override("font_disabled_color", Color("a1aaa0"))
 	if is_core:
-		node.tooltip_text = "Открытый пассив" if unlocked else "Открыть за 100 мета-опыта"
+		node.tooltip_text = "Открытый пассив · ПКМ — отказаться и вернуть %d мета-опыта" % cost if unlocked else "Открыть за %d мета-опыта" % cost
 		node.pressed.connect(action)
+		node.gui_input.connect(_on_talent_node_gui_input.bind(character_id, talent_id, cost))
 	else:
 		node.disabled = true
 	parent.add_child(node)
@@ -1600,7 +1620,7 @@ func add_talent_info_window(graph: Control, passive_name: String, passive_effect
 	var info := PanelContainer.new()
 	info.name = "TalentInfoWindow"
 	info.position = Vector2(graph.size.x - 300.0, 12.0)
-	info.size = Vector2(296.0, 104.0)
+	info.size = Vector2(296.0, 120.0)
 	info.custom_minimum_size = info.size
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("1b211e", 0.97)
@@ -1621,7 +1641,7 @@ func add_talent_info_window(graph: Control, passive_name: String, passive_effect
 	title.add_theme_color_override("font_color", Color("e6ce85"))
 	info_box.add_child(title)
 	var details := Label.new()
-	details.text = "Эффект: %s\nМета-опыт: %d%s\nВраг +10 · босс +100" % [passive_effect, meta_xp, "" if unlocked else " / 100 до открытия"]
+	details.text = "Эффект: %s\nМета-опыт: %d%s\nВраг +10 · босс +100%s" % [passive_effect, meta_xp, "" if unlocked else " / 100 до открытия", "\nПКМ по таланту — отказ и возврат 100" if unlocked else ""]
 	details.add_theme_font_size_override("font_size", 9)
 	details.add_theme_color_override("font_color", Color("c4cbbd"))
 	info_box.add_child(details)
