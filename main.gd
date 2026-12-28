@@ -12,10 +12,15 @@ const DASH_COOLDOWN := 1.55
 # zombie's low four-point crawl and the bat's tucked-wing dive.
 const ZOMBIE_DASH_VARIANT := 0
 const BAT_DASH_VARIANT := 2
+# Five dog silhouettes are supported; the selected lean stray has clear ears,
+# muzzle, four paws and a low chase profile at the arena camera distance.
+const DOG_MODEL_VARIANT := 3
 # Three fork thrusts were compared: a short jab, a broad shoulder-led lunge,
 # and an overhead stab. The shoulder-led lunge is selected for clear wind-up
 # and enough forward reach to visibly meet the player.
 const PITCHFORK_ATTACK_VARIANT := 1
+const DOG_CHASE_SPEED := 6.2
+const DOG_BITE_RANGE := 1.55
 
 var player: CharacterBody3D
 var camera: Camera3D
@@ -85,6 +90,7 @@ var current_round := 0
 var round_spawned := 0
 var round_kills := 0
 var round_slingshot_spawned := 0
+var round_dogs_spawned := 0
 var round_elapsed := 0.0
 var round_spawn_clock := 0.0
 var round_rng := RandomNumberGenerator.new()
@@ -625,9 +631,11 @@ func make_claw_area(parent: Node3D, node_name: String, claw_mat: Material, tip_m
 	var shape := BoxShape3D.new()
 	# Generous palm-and-claw volume: enough to register a visible swipe, still
 	# physically attached to the hand rather than a distance-based attack.
-	shape.size = Vector3(0.92, 0.55, 1.32)
+	# Keep the claw volume low through the strike so it overlaps short enemies
+	# like dogs, whose body collision is much lower than a villager's torso.
+	shape.size = Vector3(0.96, 0.78, 1.48)
 	shape_node.shape = shape
-	shape_node.position = Vector3(0, -0.70, -0.78)
+	shape_node.position = Vector3(0, -1.00, -0.60)
 	claw.add_child(shape_node)
 	parent.add_child(claw)
 	add_box(claw, Vector3(0, -0.72, -0.22), Vector3(0.34, 0.27, 0.20), claw_mat)
@@ -1300,6 +1308,7 @@ func build_developer_screen() -> void:
 	add_spacer(3)
 	add_button("Добавить обычного крестьянина", func(): debug_spawn_peasant(false))
 	add_button("Добавить крестьянина с рогаткой", func(): debug_spawn_peasant(true))
+	add_button("Добавить собаку", func(): debug_spawn_dog())
 	add_button("Добавить королевского вепря", func(): debug_spawn_boss())
 	var invulnerability_toggle := CheckButton.new()
 	invulnerability_toggle.text = "Неуязвимость героя"
@@ -1324,6 +1333,12 @@ func debug_spawn_peasant(use_slingshot: bool) -> void:
 		hint.text = "Сначала начни забег, затем нажми F1 на карте."
 		return
 	spawn_peasant(use_slingshot, true)
+
+func debug_spawn_dog() -> void:
+	if current_round < 1 or current_round > 4:
+		hint.text = "Сначала начни забег, затем нажми F1 на карте."
+		return
+	spawn_dog(true)
 
 func debug_grant_level() -> void:
 	if current_round < 1 or current_round > 4:
@@ -1696,6 +1711,7 @@ func enter_arena() -> void:
 	round_spawned = 0
 	round_kills = 0
 	round_slingshot_spawned = 0
+	round_dogs_spawned = 0
 	round_elapsed = 0.0
 	round_spawn_clock = 1.0
 	dash_timer = 0.0
@@ -2088,12 +2104,14 @@ func launch_bat_projectile(direction: Vector3) -> void:
 	hitbox.collision_mask = 3
 	var shape_node := CollisionShape3D.new()
 	var shape := SphereShape3D.new()
-	shape.radius = 0.28
+	# A slightly wider contact volume follows the small bat's visible body and
+	# reaches the low dog collider while still requiring physical overlap.
+	shape.radius = 0.45
 	shape_node.shape = shape
 	hitbox.add_child(shape_node)
 	projectile.add_child(hitbox)
 	add_child(projectile)
-	projectile.global_position = player.global_position + Vector3(0, 1.1, 0) + direction * 0.9
+	projectile.global_position = player.global_position + Vector3(0, 0.88, 0) + direction * 0.9
 	projectile.look_at(projectile.global_position + direction, Vector3.UP)
 	hitbox.body_entered.connect(_on_projectile_body_entered.bind(projectile))
 	hitbox.area_entered.connect(_on_projectile_area_entered.bind(projectile))
@@ -2106,13 +2124,42 @@ func update_bat_projectiles(delta: float) -> void:
 		if not is_instance_valid(projectile):
 			bat_projectiles.remove_at(i)
 			continue
+		var previous_position := projectile.global_position
 		projectile.global_position += shot.direction * 16.0 * delta
+		poll_bat_projectile_collisions(projectile, previous_position)
 		shot.life -= delta
 		if shot.life <= 0.0:
 			projectile.queue_free()
 			bat_projectiles.remove_at(i)
 		else:
 			bat_projectiles[i] = shot
+
+func poll_bat_projectile_collisions(projectile: Node3D, previous_position: Vector3) -> void:
+	var hitbox := projectile.get_node_or_null("ProjectileHitbox") as Area3D
+	if hitbox == null:
+		return
+	var shape_node := hitbox.get_node_or_null("CollisionShape3D") as CollisionShape3D
+	if shape_node == null or shape_node.shape == null:
+		return
+	# Sample the same sphere along this frame's travel segment so the fast shot
+	# cannot tunnel through the low dog collider between physics updates.
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape_node.shape
+	query.collision_mask = hitbox.collision_mask
+	query.collide_with_bodies = true
+	query.collide_with_areas = true
+	query.exclude = [player.get_rid()]
+	var current_position := projectile.global_position
+	var travel_distance := previous_position.distance_to(current_position)
+	var sample_count := maxi(1, ceili(travel_distance / 0.30))
+	for sample_index in range(sample_count + 1):
+		var progress := float(sample_index) / float(sample_count)
+		var sample_position := previous_position.lerp(current_position, progress)
+		query.transform = Transform3D(Basis.IDENTITY, sample_position)
+		for hit in get_world_3d().direct_space_state.intersect_shape(query, 24):
+			var collider = hit.get("collider")
+			if collider is Node and collider.is_in_group("enemies"):
+				projectile_hit(collider, projectile)
 
 func _on_projectile_body_entered(body: Node3D, projectile: Node3D) -> void:
 	projectile_hit(body, projectile)
@@ -2198,11 +2245,24 @@ func update_waves(delta: float) -> void:
 	round_spawn_clock -= delta
 	if round_spawned < quota and round_spawn_clock <= 0.0:
 		var use_slingshot := current_round == 2 and round_spawned == 1
+		var use_dog := false
 		if current_round == 3:
-			use_slingshot = round_spawned == 2 or (round_slingshot_spawned < 7 and round_rng.randf() < 0.24)
+			# Round three uses a shuffled weighted pool with exact totals: 16 fork
+			# villagers, 8 fast dogs and 6 slingshots.
+			var remaining_spawns := quota - round_spawned
+			var slingshots_left := maxi(0, 6 - round_slingshot_spawned)
+			var dogs_left := maxi(0, 8 - round_dogs_spawned)
+			var spawn_roll := round_rng.randi_range(0, remaining_spawns - 1)
+			use_slingshot = spawn_roll < slingshots_left
+			use_dog = not use_slingshot and spawn_roll < slingshots_left + dogs_left
 		if use_slingshot:
 			round_slingshot_spawned += 1
-		spawn_peasant(use_slingshot)
+		elif use_dog:
+			round_dogs_spawned += 1
+		if use_dog:
+			spawn_dog()
+		else:
+			spawn_peasant(use_slingshot)
 		round_spawned += 1
 		if current_round == 1:
 			round_spawn_clock = round_rng.randf_range(2.4, 3.1)
@@ -2215,6 +2275,7 @@ func update_waves(delta: float) -> void:
 		round_spawned = 0
 		round_kills = 0
 		round_slingshot_spawned = 0
+		round_dogs_spawned = 0
 		round_elapsed = 0.0
 		round_spawn_clock = 1.0
 		if current_round == 4: spawn_boss()
@@ -2291,6 +2352,39 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 	enemy.position = spawn_edge_position(18.0)
 	add_child(enemy)
 
+func spawn_dog(is_debug_spawn: bool = false) -> void:
+	var dog := CharacterBody3D.new()
+	dog.name = "StrayDog"
+	dog.add_to_group("enemies")
+	dog.add_to_group("peasants")
+	dog.add_to_group("dogs")
+	dog.set_meta("health", 1)
+	dog.set_meta("max_health", 1)
+	dog.set_meta("experience_tier", "common")
+	dog.set_meta("experience_value", 1)
+	dog.set_meta("is_dog", true)
+	dog.set_meta("is_slingshot", false)
+	dog.set_meta("is_miniboss", false)
+	dog.set_meta("is_super_rare", false)
+	dog.set_meta("rare_traits", [])
+	dog.set_meta("contact_damage", 1)
+	dog.set_meta("move_speed_multiplier", 1.0)
+	dog.set_meta("debug_spawn", is_debug_spawn)
+	dog.set_meta("dog_attacking", false)
+	dog.set_meta("dog_attack_serial", 0)
+	dog.set_meta("dog_attack_clock", round_rng.randf_range(0.35, 0.85))
+	dog.set_meta("dog_gait_phase", round_rng.randf_range(0.0, TAU))
+	var body_shape := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.34
+	capsule.height = 1.02
+	body_shape.shape = capsule
+	body_shape.position.y = 0.51
+	dog.add_child(body_shape)
+	make_dog_variant(dog, DOG_MODEL_VARIANT)
+	dog.position = spawn_edge_position(18.0)
+	add_child(dog)
+
 func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = false, is_demon: bool = false, rare_traits: Array[String] = []) -> void:
 	# Three readable design directions: 0) broad smock, 1) hooded reaper,
 	# 2) compact field worker with vest. Variant 2 is selected for clear limbs/weapon.
@@ -2364,10 +2458,27 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 	add_ball(parent, Vector3(0, 1.59, 0), Vector3(0.42, 0.075, 0.34), straw)
 	add_ball(parent, Vector3(0, 1.69, 0.015), Vector3(0.27, 0.15, 0.24), straw)
 	add_box(parent, Vector3(0, 1.63, -0.01), Vector3(0.34, 0.045, 0.25), straw_shadow)
-	# Both arms are visible. The free arm reaches forward; weapon arm grips the haft.
-	add_capsule(parent, Vector3(-0.36, 0.96, -0.06), 0.115, 0.45, shirt)
-	add_capsule(parent, Vector3(-0.39, 0.70, -0.18), 0.09, 0.34, shirt)
-	add_ball(parent, Vector3(-0.40, 0.52, -0.23), Vector3(0.095, 0.10, 0.08), skin)
+	# The sling hand is built from two adjustable segments so it can visibly
+	# reach the pouch without sliding through the torso during the draw.
+	if use_slingshot:
+		var pull_hand_position := Vector3(-0.40, 0.52, -0.23)
+		var pull_upper := add_peasant_arm_segment(parent, Vector3(-0.36, 0.96, -0.06), Vector3(-0.39, 0.70, -0.18), 0.105, shirt)
+		var pull_forearm := add_peasant_arm_segment(parent, Vector3(-0.39, 0.70, -0.18), pull_hand_position, 0.085, shirt)
+		var pull_hand := Node3D.new()
+		pull_hand.name = "SlingshotPullHand"
+		pull_hand.position = pull_hand_position
+		parent.add_child(pull_hand)
+		add_ball(pull_hand, Vector3.ZERO, Vector3(0.095, 0.10, 0.08), skin)
+		for finger_x in [-0.045, 0.0, 0.045]:
+			add_ball(pull_hand, Vector3(finger_x, -0.018, -0.07), Vector3(0.035, 0.045, 0.045), skin)
+		parent.set_meta("slingshot_pull_hand", pull_hand)
+		parent.set_meta("slingshot_pull_upper", pull_upper)
+		parent.set_meta("slingshot_pull_forearm", pull_forearm)
+		parent.set_meta("slingshot_pull_hand_rest", pull_hand_position)
+	else:
+		add_capsule(parent, Vector3(-0.36, 0.96, -0.06), 0.115, 0.45, shirt)
+		add_capsule(parent, Vector3(-0.39, 0.70, -0.18), 0.09, 0.34, shirt)
+		add_ball(parent, Vector3(-0.40, 0.52, -0.23), Vector3(0.095, 0.10, 0.08), skin)
 	var pitchfork_arm := Node3D.new()
 	pitchfork_arm.name = "PitchforkArmPivot"
 	pitchfork_arm.position = Vector3(0.36, 0.98, -0.02)
@@ -2376,7 +2487,8 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 	add_capsule(pitchfork_arm, Vector3(0.04, -0.20, -0.16), 0.09, 0.32, shirt)
 	add_ball(pitchfork_arm, Vector3(0.06, -0.36, -0.29), Vector3(0.10, 0.11, 0.10), skin)
 	if use_slingshot:
-		parent.set_meta("slingshot_weapon", make_slingshot(parent))
+		var sling := make_slingshot(parent)
+		parent.set_meta("slingshot_weapon", sling)
 		return
 	# The selected field fork uses a visible crossbar and three separated steel prongs.
 	var fork := Node3D.new()
@@ -2435,25 +2547,263 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 	parent.set_meta("pitchfork_attacking", false)
 	parent.set_meta("pitchfork_attack_serial", 0)
 
+func make_dog_variant(parent: Node3D, variant: int) -> void:
+	# Five silhouettes: stout farm dog, narrow hound, spotted herder, scruffy
+	# stray and pale terrier. Variant 3 is selected for a crisp low profile.
+	var selected_variant := clampi(variant, 0, 4)
+	var coat_colors := [Color("a77b4e"), Color("35373e"), Color("777a78"), Color("79523f"), Color("c4b38f")]
+	var shadow_colors := [Color("63452f"), Color("1e2025"), Color("4b4e4d"), Color("402b29"), Color("8b795f")]
+	var belly_colors := [Color("d0a774"), Color("686970"), Color("c9c7bc"), Color("b28a68"), Color("e4d4b4")]
+	var body_shapes := [Vector3(0.38, 0.27, 0.53), Vector3(0.31, 0.22, 0.62), Vector3(0.36, 0.25, 0.56), Vector3(0.34, 0.24, 0.58), Vector3(0.31, 0.23, 0.50)]
+	var coat := material(coat_colors[selected_variant], 0.94)
+	var coat_shadow := material(shadow_colors[selected_variant], 0.98)
+	var belly := material(belly_colors[selected_variant], 0.92)
+	var paw_mat := material(Color("382b27"), 0.98)
+	var nose_mat := material(Color("201d20"), 0.40)
+	var eye_mat := material(Color("d6a64c"), 0.32, true)
+	var pupil_mat := material(Color("181719"), 0.25)
+	var tooth_mat := material(Color("e2d7bd"), 0.65)
+	var collar_mat := material(Color("425d55"), 0.68)
+	var tag_mat := material(Color("c69a50"), 0.35, true)
+	var dog_visual := Node3D.new()
+	dog_visual.name = "DogModel"
+	parent.add_child(dog_visual)
+	parent.set_meta("dog_visual", dog_visual)
+	# Long torso, forward chest and belly establish a canine horizontal silhouette.
+	add_ball(dog_visual, Vector3(0, 0.53, 0.05), body_shapes[selected_variant], coat)
+	add_ball(dog_visual, Vector3(0, 0.55, -0.33), Vector3(0.31, 0.28, 0.31), coat)
+	add_ball(dog_visual, Vector3(0, 0.40, 0.04), Vector3(0.28, 0.12, 0.39), belly)
+	if selected_variant == 2:
+		add_ball(dog_visual, Vector3(-0.20, 0.72, 0.12), Vector3(0.13, 0.10, 0.23), belly)
+		add_ball(dog_visual, Vector3(0.19, 0.68, 0.28), Vector3(0.12, 0.09, 0.18), belly)
+	else:
+		add_ball(dog_visual, Vector3(0, 0.74, 0.14), Vector3(0.24, 0.08, 0.27), coat_shadow)
+	# Collar is a real band around the neck with a small brass tag.
+	var collar_mesh := CylinderMesh.new()
+	collar_mesh.top_radius = 0.255
+	collar_mesh.bottom_radius = 0.255
+	collar_mesh.height = 0.105
+	var collar := MeshInstance3D.new()
+	collar.mesh = collar_mesh
+	collar.material_override = collar_mat
+	collar.position = Vector3(0, 0.69, -0.42)
+	collar.rotation.x = PI * 0.5
+	dog_visual.add_child(collar)
+	add_ball(dog_visual, Vector3(0, 0.61, -0.68), Vector3(0.065, 0.08, 0.035), tag_mat)
+	# Head pivots slightly as the dog runs; the lower jaw hinges open for the bite.
+	var head := Node3D.new()
+	head.name = "DogHeadPivot"
+	head.position = Vector3(0, 0.77, -0.50)
+	dog_visual.add_child(head)
+	add_ball(head, Vector3.ZERO, Vector3(0.255, 0.22, 0.28), coat)
+	add_ball(head, Vector3(-0.17, -0.07, -0.10), Vector3(0.12, 0.13, 0.17), coat_shadow)
+	add_ball(head, Vector3(0.17, -0.07, -0.10), Vector3(0.12, 0.13, 0.17), coat_shadow)
+	add_ball(head, Vector3(0, -0.08, -0.27), Vector3(0.18, 0.13, 0.25), belly)
+	add_ball(head, Vector3(0, -0.17, -0.36), Vector3(0.13, 0.045, 0.14), material(Color("321a1d"), 0.9))
+	add_ball(head, Vector3(0, -0.035, -0.48), Vector3(0.085, 0.07, 0.075), nose_mat)
+	for side in [-1.0, 1.0]:
+		add_ball(head, Vector3(side * 0.17, 0.065, -0.205), Vector3(0.062, 0.060, 0.045), eye_mat)
+		add_ball(head, Vector3(side * 0.17, 0.065, -0.242), Vector3(0.025, 0.033, 0.020), pupil_mat)
+		var brow := add_capsule(head, Vector3(side * 0.17, 0.14, -0.20), 0.035, 0.11, coat_shadow)
+		brow.rotation.z = side * deg_to_rad(-22.0)
+	# Five ear treatments remain available; the selected stray has one pricked
+	# ear and one ragged fold so its head reads clearly even at distance.
+	if selected_variant == 3:
+		var floppy_ear := add_ball(head, Vector3(-0.20, 0.22, 0.01), Vector3(0.085, 0.145, 0.09), coat_shadow)
+		floppy_ear.rotation.z = deg_to_rad(-28.0)
+		var upright_ear_mesh := CylinderMesh.new()
+		upright_ear_mesh.top_radius = 0.012
+		upright_ear_mesh.bottom_radius = 0.105
+		upright_ear_mesh.height = 0.29
+		var upright_ear := MeshInstance3D.new()
+		upright_ear.mesh = upright_ear_mesh
+		upright_ear.material_override = coat
+		upright_ear.position = Vector3(0.17, 0.29, 0.02)
+		upright_ear.rotation.z = deg_to_rad(-8.0)
+		head.add_child(upright_ear)
+	else:
+		for side in [-1.0, 1.0]:
+			var ear := add_ball(head, Vector3(side * 0.18, 0.25, 0.015), Vector3(0.09, 0.16, 0.08), coat_shadow if selected_variant == 0 or selected_variant == 4 else coat)
+			ear.rotation.z = side * deg_to_rad(20.0 if selected_variant == 1 else 28.0)
+	# Lower muzzle and little teeth make the bite animation readable.
+	var jaw := Node3D.new()
+	jaw.name = "DogLowerJaw"
+	jaw.position = Vector3(0, -0.105, -0.24)
+	head.add_child(jaw)
+	add_ball(jaw, Vector3(0, -0.045, -0.105), Vector3(0.155, 0.065, 0.19), coat_shadow)
+	add_ball(jaw, Vector3(0, 0.006, -0.13), Vector3(0.060, 0.018, 0.095), material(Color("a64d58"), 0.82))
+	for side in [-1.0, 1.0]:
+		add_ball(jaw, Vector3(side * 0.09, 0.005, -0.18), Vector3(0.025, 0.035, 0.025), tooth_mat)
+		add_ball(head, Vector3(side * 0.09, -0.14, -0.43), Vector3(0.022, 0.035, 0.025), tooth_mat)
+	parent.set_meta("dog_head", head)
+	parent.set_meta("dog_jaw", jaw)
+	# Four compact legs with padded paws; gait pivots are stored for the chase.
+	var legs: Array[Node3D] = []
+	for leg_index in range(4):
+		var side := -1.0 if leg_index % 2 == 0 else 1.0
+		var front := leg_index < 2
+		var leg := Node3D.new()
+		leg.name = "FrontLeg" if front else "RearLeg"
+		leg.position = Vector3(side * 0.245, 0.43 if front else 0.40, -0.31 if front else 0.36)
+		dog_visual.add_child(leg)
+		add_capsule(leg, Vector3(0, -0.15, 0), 0.078 if front else 0.085, 0.34, coat)
+		add_ball(leg, Vector3(0, -0.32, -0.035), Vector3(0.095, 0.065, 0.13), paw_mat)
+		legs.append(leg)
+	parent.set_meta("dog_legs", legs)
+	var tail := Node3D.new()
+	tail.name = "DogTailPivot"
+	tail.position = Vector3(0, 0.62, 0.48)
+	dog_visual.add_child(tail)
+	var tail_segment := add_capsule(tail, Vector3(0, 0.13, 0.12), 0.065, 0.36, coat)
+	tail_segment.rotation.x = deg_to_rad(48.0)
+	add_ball(tail, Vector3(0, 0.27, 0.25), Vector3(0.075, 0.08, 0.08), coat_shadow)
+	parent.set_meta("dog_tail", tail)
+	# The bite volume sits around the moving muzzle and is queried only at contact.
+	var bite_area := Area3D.new()
+	bite_area.name = "DogBiteVolume"
+	bite_area.collision_layer = 0
+	bite_area.collision_mask = 1
+	bite_area.monitoring = false
+	bite_area.monitorable = false
+	dog_visual.add_child(bite_area)
+	var bite_shape := CollisionShape3D.new()
+	var bite_capsule := CapsuleShape3D.new()
+	bite_capsule.radius = 0.30
+	bite_capsule.height = 0.72
+	bite_shape.shape = bite_capsule
+	bite_shape.position = Vector3(0, 0.69, -0.82)
+	bite_area.add_child(bite_shape)
+	parent.set_meta("dog_bite_shape", bite_shape)
+
 func make_slingshot(parent: Node3D) -> Node3D:
 	var sling := Node3D.new()
 	sling.name = "WoodenSlingshot"
-	sling.position = Vector3(0.42, 0.77, -0.36)
-	sling.rotation.z = deg_to_rad(-16.0)
+	# The grip sits directly in the right hand; the fork opens above it.
+	sling.position = Vector3(0.42, 0.62, -0.31)
+	sling.rotation.z = deg_to_rad(-10.0)
 	parent.add_child(sling)
-	var wood := material(Color("795333"), 0.9)
-	var dark_wood := material(Color("4e3424"), 0.9)
-	var elastic := material(Color("3b2020"), 0.75)
-	var grip := add_capsule(sling, Vector3(0, 0.21, 0), 0.052, 0.50, dark_wood)
-	grip.rotation.z = deg_to_rad(-6.0)
-	var left_fork := add_capsule(sling, Vector3(-0.14, 0.56, 0), 0.047, 0.38, wood)
-	left_fork.rotation.z = deg_to_rad(-28.0)
-	var right_fork := add_capsule(sling, Vector3(0.14, 0.56, 0), 0.047, 0.38, wood)
-	right_fork.rotation.z = deg_to_rad(28.0)
-	add_ball(sling, Vector3(0, 0.52, -0.035), Vector3(0.13, 0.10, 0.10), dark_wood)
-	add_box(sling, Vector3(-0.075, 0.69, -0.015), Vector3(0.025, 0.20, 0.025), elastic, Vector3(0, 0, deg_to_rad(-20.0)))
-	add_box(sling, Vector3(0.075, 0.69, -0.015), Vector3(0.025, 0.20, 0.025), elastic, Vector3(0, 0, deg_to_rad(20.0)))
+	var wood := material(Color("805631"), 0.78)
+	var wood_light := material(Color("a87945"), 0.72)
+	var dark_wood := material(Color("493021"), 0.92)
+	var leather := material(Color("5a3029"), 0.88)
+	var elastic := material(Color("341b20"), 0.66)
+	# A long leather wrapped handle and two bent, visibly separated wooden forks.
+	var grip := add_capsule(sling, Vector3(0, 0.08, 0), 0.064, 0.52, wood)
+	grip.rotation.z = deg_to_rad(-3.0)
+	for wrap_y in [-0.12, -0.04, 0.04]:
+		var wrap := CylinderMesh.new()
+		wrap.top_radius = 0.068
+		wrap.bottom_radius = 0.068
+		wrap.height = 0.035
+		var wrap_mesh := MeshInstance3D.new()
+		wrap_mesh.mesh = wrap
+		wrap_mesh.material_override = leather
+		wrap_mesh.position.y = wrap_y
+		sling.add_child(wrap_mesh)
+	add_sling_rod(sling, Vector3(0, 0.24, 0), Vector3(-0.12, 0.43, 0), 0.052, wood)
+	add_sling_rod(sling, Vector3(-0.12, 0.43, 0), Vector3(-0.19, 0.70, 0), 0.042, wood_light)
+	add_sling_rod(sling, Vector3(0, 0.24, 0), Vector3(0.12, 0.43, 0), 0.052, wood)
+	add_sling_rod(sling, Vector3(0.12, 0.43, 0), Vector3(0.19, 0.70, 0), 0.042, wood_light)
+	# Dark ferrules reinforce the fork ends and make the Y silhouette read clearly.
+	for side in [-1.0, 1.0]:
+		var ferrule := CylinderMesh.new()
+		ferrule.top_radius = 0.047
+		ferrule.bottom_radius = 0.047
+		ferrule.height = 0.09
+		var ferrule_mesh := MeshInstance3D.new()
+		ferrule_mesh.mesh = ferrule
+		ferrule_mesh.material_override = dark_wood
+		ferrule_mesh.position = Vector3(side * 0.18, 0.65, 0)
+		sling.add_child(ferrule_mesh)
+	var pouch := Node3D.new()
+	pouch.name = "LeatherPouch"
+	pouch.position = Vector3(0, 0.70, 0.025)
+	sling.add_child(pouch)
+	add_box(pouch, Vector3.ZERO, Vector3(0.14, 0.085, 0.075), leather)
+	var loaded_stone := add_ball(pouch, Vector3(0, 0.012, -0.015), Vector3(0.085, 0.07, 0.055), material(Color("5c625e"), 0.94))
+	loaded_stone.name = "LoadedStone"
+	var left_band := add_sling_rod(sling, Vector3(-0.19, 0.70, 0), pouch.position + Vector3(-0.04, 0, 0.0), 0.016, elastic)
+	var right_band := add_sling_rod(sling, Vector3(0.19, 0.70, 0), pouch.position + Vector3(0.04, 0, 0.0), 0.016, elastic)
+	sling.set_meta("pouch", pouch)
+	sling.set_meta("pouch_rest_position", pouch.position)
+	sling.set_meta("pouch_draw_position", Vector3(0, 0.70, 0.49))
+	sling.set_meta("left_band", left_band)
+	sling.set_meta("right_band", right_band)
+	sling.set_meta("left_fork_tip", Vector3(-0.19, 0.70, 0))
+	sling.set_meta("right_fork_tip", Vector3(0.19, 0.70, 0))
+	sling.set_meta("loaded_stone", loaded_stone)
 	return sling
+
+func add_sling_rod(parent: Node3D, from: Vector3, to: Vector3, radius: float, rod_material: Material) -> MeshInstance3D:
+	var delta := to - from
+	var rod_mesh := CylinderMesh.new()
+	rod_mesh.top_radius = radius * 0.82
+	rod_mesh.bottom_radius = radius
+	rod_mesh.height = maxf(delta.length(), 0.001)
+	var rod := MeshInstance3D.new()
+	rod.mesh = rod_mesh
+	rod.material_override = rod_material
+	rod.position = (from + to) * 0.5
+	if delta.length_squared() > 0.000001:
+		rod.quaternion = Quaternion(Vector3.UP, delta.normalized())
+	parent.add_child(rod)
+	return rod
+
+func set_sling_rod(rod: MeshInstance3D, from: Vector3, to: Vector3) -> void:
+	if not is_instance_valid(rod):
+		return
+	var delta := to - from
+	var mesh := rod.mesh as CylinderMesh
+	mesh.height = maxf(delta.length(), 0.001)
+	rod.position = (from + to) * 0.5
+	if delta.length_squared() > 0.000001:
+		rod.quaternion = Quaternion(Vector3.UP, delta.normalized())
+
+func add_peasant_arm_segment(parent: Node3D, from: Vector3, to: Vector3, radius: float, arm_material: Material) -> MeshInstance3D:
+	var delta := to - from
+	var capsule := CapsuleMesh.new()
+	capsule.radius = radius
+	capsule.height = maxf(radius * 2.0, delta.length() + radius * 2.0)
+	var segment := MeshInstance3D.new()
+	segment.mesh = capsule
+	segment.material_override = arm_material
+	segment.position = (from + to) * 0.5
+	if delta.length_squared() > 0.000001:
+		segment.quaternion = Quaternion(Vector3.UP, delta.normalized())
+	parent.add_child(segment)
+	return segment
+
+func pose_slingshot_pull_arm(enemy: CharacterBody3D) -> void:
+	var hand = enemy.get_meta("slingshot_pull_hand", null)
+	var upper = enemy.get_meta("slingshot_pull_upper", null)
+	var forearm = enemy.get_meta("slingshot_pull_forearm", null)
+	if not is_instance_valid(hand) or not is_instance_valid(upper) or not is_instance_valid(forearm):
+		return
+	var shoulder := Vector3(-0.36, 0.96, -0.06)
+	var wrist: Vector3 = hand.position
+	var elbow := shoulder.lerp(wrist, 0.52) + Vector3(-0.035, 0.07, 0.06)
+	update_peasant_arm_segment(upper, shoulder, elbow)
+	update_peasant_arm_segment(forearm, elbow, wrist)
+	var sling = enemy.get_meta("slingshot_weapon", null)
+	if not is_instance_valid(sling):
+		return
+	var pouch = sling.get_meta("pouch", null)
+	if not is_instance_valid(pouch):
+		return
+	var left_band = sling.get_meta("left_band", null)
+	var right_band = sling.get_meta("right_band", null)
+	if left_band is MeshInstance3D:
+		set_sling_rod(left_band, sling.get_meta("left_fork_tip"), pouch.position + Vector3(-0.04, 0, 0))
+	if right_band is MeshInstance3D:
+		set_sling_rod(right_band, sling.get_meta("right_fork_tip"), pouch.position + Vector3(0.04, 0, 0))
+
+func update_peasant_arm_segment(segment: MeshInstance3D, from: Vector3, to: Vector3) -> void:
+	var delta := to - from
+	var capsule := segment.mesh as CapsuleMesh
+	capsule.height = maxf(capsule.radius * 2.0, delta.length() + capsule.radius * 2.0)
+	segment.position = (from + to) * 0.5
+	if delta.length_squared() > 0.000001:
+		segment.quaternion = Quaternion(Vector3.UP, delta.normalized())
 
 func update_peasants(delta: float) -> void:
 	if screen != "game": return
@@ -2479,6 +2829,9 @@ func update_peasants(delta: float) -> void:
 		var distance: float = toward.length()
 		if distance > 0.001:
 			enemy.rotation.y = atan2(-toward.x, -toward.z)
+		if bool(enemy.get_meta("is_dog", false)):
+			update_dog(enemy, toward, distance, delta)
+			continue
 		if bool(enemy.get_meta("is_slingshot", false)):
 			update_slingshot_peasant(enemy, toward, distance, delta)
 			continue
@@ -2499,6 +2852,128 @@ func update_peasants(delta: float) -> void:
 		enemy.move_and_slide()
 		update_miniboss_fire_trail(enemy, delta)
 	if player_health <= 0: finish_run(false)
+
+func update_dog(enemy: CharacterBody3D, toward: Vector3, distance: float, delta: float) -> void:
+	if bool(enemy.get_meta("dog_attacking", false)):
+		enemy.velocity = Vector3.ZERO
+		enemy.move_and_slide()
+		return
+	var attack_clock := float(enemy.get_meta("dog_attack_clock", 0.5)) - delta
+	if distance > DOG_BITE_RANGE:
+		enemy.velocity = toward.normalized() * DOG_CHASE_SPEED
+		var phase := float(enemy.get_meta("dog_gait_phase", 0.0)) + delta * 14.0
+		enemy.set_meta("dog_gait_phase", phase)
+		set_dog_run_pose(enemy, phase)
+	else:
+		enemy.velocity = Vector3.ZERO
+		set_dog_idle_pose(enemy)
+		if attack_clock <= 0.0:
+			enemy.set_meta("dog_attack_clock", 1.25)
+			animate_dog_bite(enemy)
+		else:
+			enemy.set_meta("dog_attack_clock", attack_clock)
+			enemy.set_meta("dog_gait_phase", 0.0)
+	enemy.move_and_slide()
+
+func set_dog_run_pose(enemy: CharacterBody3D, phase: float) -> void:
+	var visual = enemy.get_meta("dog_visual", null)
+	if is_instance_valid(visual):
+		visual.position.y = absf(sin(phase * 2.0)) * 0.045
+		visual.rotation.x = sin(phase) * 0.035
+	var legs: Array = enemy.get_meta("dog_legs", [])
+	var leg_phases := [0.0, PI, PI, 0.0]
+	for i in range(legs.size()):
+		var leg = legs[i]
+		if is_instance_valid(leg):
+			leg.rotation.x = sin(phase + leg_phases[i]) * 0.52
+	var tail = enemy.get_meta("dog_tail", null)
+	if is_instance_valid(tail):
+		tail.rotation.y = sin(phase * 0.65) * 0.42
+	var head = enemy.get_meta("dog_head", null)
+	if is_instance_valid(head):
+		head.rotation.x = sin(phase * 2.0) * 0.045
+
+func set_dog_idle_pose(enemy: CharacterBody3D) -> void:
+	var visual = enemy.get_meta("dog_visual", null)
+	if is_instance_valid(visual):
+		visual.position = Vector3.ZERO
+		visual.rotation = Vector3.ZERO
+	var legs: Array = enemy.get_meta("dog_legs", [])
+	for leg in legs:
+		if is_instance_valid(leg):
+			leg.rotation = Vector3.ZERO
+	var head = enemy.get_meta("dog_head", null)
+	if is_instance_valid(head):
+		head.rotation = Vector3.ZERO
+
+func animate_dog_bite(enemy: CharacterBody3D) -> void:
+	if not is_instance_valid(enemy) or screen != "game" or bool(enemy.get_meta("dog_attacking", false)):
+		return
+	var visual = enemy.get_meta("dog_visual", null)
+	var head = enemy.get_meta("dog_head", null)
+	var jaw = enemy.get_meta("dog_jaw", null)
+	if not is_instance_valid(visual) or not is_instance_valid(head) or not is_instance_valid(jaw):
+		return
+	var serial := int(enemy.get_meta("dog_attack_serial", 0)) + 1
+	enemy.set_meta("dog_attack_serial", serial)
+	enemy.set_meta("dog_attacking", true)
+	var legs: Array = enemy.get_meta("dog_legs", [])
+	var tween := create_tween()
+	tween.set_trans(Tween.TRANS_CUBIC)
+	tween.set_ease(Tween.EASE_OUT)
+	tween.tween_property(visual, "position", Vector3(0, -0.035, 0.12), 0.18)
+	tween.parallel().tween_property(visual, "rotation:x", deg_to_rad(7.0), 0.18)
+	tween.parallel().tween_property(jaw, "rotation:x", deg_to_rad(-38.0), 0.18)
+	tween.parallel().tween_property(head, "rotation:x", deg_to_rad(7.0), 0.18)
+	if legs.size() >= 4:
+		tween.parallel().tween_property(legs[0], "rotation:x", deg_to_rad(18.0), 0.18)
+		tween.parallel().tween_property(legs[1], "rotation:x", deg_to_rad(18.0), 0.18)
+		tween.parallel().tween_property(legs[2], "rotation:x", deg_to_rad(-12.0), 0.18)
+		tween.parallel().tween_property(legs[3], "rotation:x", deg_to_rad(-12.0), 0.18)
+	tween.set_ease(Tween.EASE_IN)
+	tween.tween_property(visual, "position", Vector3(0, -0.025, -0.40), 0.10)
+	tween.parallel().tween_property(visual, "rotation:x", deg_to_rad(-5.0), 0.10)
+	tween.parallel().tween_property(jaw, "rotation:x", deg_to_rad(-2.0), 0.10)
+	tween.parallel().tween_property(head, "rotation:x", deg_to_rad(-9.0), 0.10)
+	if legs.size() >= 4:
+		tween.parallel().tween_property(legs[0], "rotation:x", deg_to_rad(42.0), 0.10)
+		tween.parallel().tween_property(legs[1], "rotation:x", deg_to_rad(42.0), 0.10)
+		tween.parallel().tween_property(legs[2], "rotation:x", deg_to_rad(-28.0), 0.10)
+		tween.parallel().tween_property(legs[3], "rotation:x", deg_to_rad(-28.0), 0.10)
+	tween.tween_callback(apply_dog_bite_hit.bind(enemy, serial))
+	tween.set_trans(Tween.TRANS_BACK)
+	tween.set_ease(Tween.EASE_OUT)
+	tween.tween_property(visual, "position", Vector3.ZERO, 0.25)
+	tween.parallel().tween_property(visual, "rotation", Vector3.ZERO, 0.25)
+	tween.parallel().tween_property(jaw, "rotation", Vector3.ZERO, 0.20)
+	tween.parallel().tween_property(head, "rotation", Vector3.ZERO, 0.25)
+	if legs.size() >= 4:
+		for leg in legs:
+			tween.parallel().tween_property(leg, "rotation", Vector3.ZERO, 0.20)
+	tween.tween_callback(func():
+		if is_instance_valid(enemy) and int(enemy.get_meta("dog_attack_serial", -1)) == serial:
+			enemy.set_meta("dog_attacking", false)
+	)
+
+func apply_dog_bite_hit(enemy: CharacterBody3D, serial: int) -> void:
+	if not is_instance_valid(enemy) or screen != "game" or not is_instance_valid(player):
+		return
+	if int(enemy.get_meta("dog_attack_serial", -1)) != serial:
+		return
+	var bite_shape = enemy.get_meta("dog_bite_shape", null)
+	if not is_instance_valid(bite_shape) or bite_shape.shape == null:
+		return
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = bite_shape.shape
+	query.transform = bite_shape.global_transform
+	query.collision_mask = 1
+	query.collide_with_bodies = true
+	query.collide_with_areas = false
+	query.exclude = [enemy.get_rid()]
+	for result in get_world_3d().direct_space_state.intersect_shape(query, 12):
+		if result.get("collider") == player:
+			damage_player(int(enemy.get_meta("contact_damage", 1)))
+			return
 
 func update_bubble_shield(enemy: CharacterBody3D, delta: float) -> void:
 	var rare_traits: Array = enemy.get_meta("rare_traits", [])
@@ -2708,33 +3183,50 @@ func update_slingshot_peasant(enemy: CharacterBody3D, toward: Vector3, distance:
 	if distance > 9.5:
 		enemy.velocity = direction * 2.55
 	elif distance < 5.2:
-		enemy.velocity = -direction * 1.9
+		enemy.velocity = -direction * 1.14
 	else:
 		enemy.velocity = Vector3.ZERO
 	enemy.move_and_slide()
 	var attack_clock := float(enemy.get_meta("attack_clock", 1.0)) - delta
-	if attack_clock <= 0.0 and distance >= 4.5 and distance <= 13.5 and not bool(enemy.get_meta("sling_attacking", false)):
+	if attack_clock <= 0.0 and distance >= 2.0 and distance <= 13.5 and not bool(enemy.get_meta("sling_attacking", false)):
 		enemy.set_meta("attack_clock", 2.1)
 		animate_slingshot_attack(enemy)
 	else:
 		enemy.set_meta("attack_clock", maxf(0.0, attack_clock))
+	pose_slingshot_pull_arm(enemy)
 
 func animate_slingshot_attack(enemy: CharacterBody3D) -> void:
 	if not is_instance_valid(enemy) or screen != "game":
 		return
+	if bool(enemy.get_meta("sling_attacking", false)):
+		return
 	enemy.set_meta("sling_attacking", true)
 	var sling = enemy.get_meta("slingshot_weapon", null)
-	if not is_instance_valid(sling):
+	var pull_hand = enemy.get_meta("slingshot_pull_hand", null)
+	if not is_instance_valid(sling) or not is_instance_valid(pull_hand):
 		enemy.set_meta("sling_attacking", false)
 		return
+	var pouch = sling.get_meta("pouch", null)
+	var loaded_stone = sling.get_meta("loaded_stone", null)
+	if not is_instance_valid(pouch) or not is_instance_valid(loaded_stone):
+		enemy.set_meta("sling_attacking", false)
+		return
+	var pouch_rest: Vector3 = sling.get_meta("pouch_rest_position")
+	var pouch_draw: Vector3 = sling.get_meta("pouch_draw_position")
+	var hand_rest: Vector3 = enemy.get_meta("slingshot_pull_hand_rest")
+	var hand_draw := enemy.to_local(sling.to_global(pouch_draw + Vector3(0, 0, 0.10)))
+	loaded_stone.visible = true
 	var tween := create_tween()
 	tween.set_trans(Tween.TRANS_CUBIC)
 	tween.set_ease(Tween.EASE_OUT)
-	tween.tween_property(sling, "rotation:z", deg_to_rad(-38.0), 0.18)
+	tween.tween_property(pouch, "position", pouch_draw, 0.32)
+	tween.parallel().tween_property(pull_hand, "position", hand_draw, 0.30)
 	tween.tween_callback(fire_slingshot_stone.bind(enemy))
-	tween.tween_property(sling, "rotation:z", deg_to_rad(20.0), 0.08)
-	tween.set_ease(Tween.EASE_IN_OUT)
-	tween.tween_property(sling, "rotation:z", deg_to_rad(-16.0), 0.16)
+	tween.set_trans(Tween.TRANS_BACK)
+	tween.set_ease(Tween.EASE_OUT)
+	tween.tween_property(pouch, "position", pouch_rest, 0.10)
+	tween.parallel().tween_property(pull_hand, "position", hand_rest, 0.20)
+	tween.tween_interval(0.10)
 	tween.tween_callback(func():
 		if is_instance_valid(enemy): enemy.set_meta("sling_attacking", false)
 	)
@@ -2742,7 +3234,14 @@ func animate_slingshot_attack(enemy: CharacterBody3D) -> void:
 func fire_slingshot_stone(enemy: CharacterBody3D) -> void:
 	if not is_instance_valid(enemy) or not enemy.is_inside_tree() or screen != "game" or not is_instance_valid(player) or not player.is_inside_tree():
 		return
-	var origin := enemy.global_position + Vector3(0, 1.23, 0) - enemy.global_transform.basis.z * 0.45 + enemy.global_transform.basis.x * 0.38
+	var sling = enemy.get_meta("slingshot_weapon", null)
+	if not is_instance_valid(sling):
+		return
+	var loaded_stone = sling.get_meta("loaded_stone", null)
+	if not is_instance_valid(loaded_stone):
+		return
+	var origin: Vector3 = loaded_stone.global_position
+	loaded_stone.visible = false
 	var target := player.global_position + Vector3(0, 0.90, 0)
 	var horizontal := target - origin
 	horizontal.y = 0.0
@@ -2785,9 +3284,13 @@ func update_stone_projectiles(delta: float) -> void:
 func _on_stone_projectile_body_entered(body: Node3D, rock: Area3D) -> void:
 	if not is_instance_valid(rock) or bool(rock.get_meta("spent", false)):
 		return
+	# The projectile begins inside its owner's collision capsule while the
+	# slingshot snaps forward. Ignore every body except the player so it can
+	# leave the shooter cleanly instead of being deleted on the first frame.
+	if body != player:
+		return
 	rock.set_meta("spent", true)
-	if body == player:
-		damage_player(1)
+	damage_player(1)
 	rock.queue_free()
 
 func damage_enemy(target: Node, amount: int) -> void:
