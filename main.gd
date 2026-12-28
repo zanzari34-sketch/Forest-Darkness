@@ -5,6 +5,17 @@ const TURN_SPEED := 10.0
 const SWIPE_GAP := 0.16
 const SWIPE_COOLDOWN := 0.32
 const AUTO_ATTACK_RANGE := 3.0
+const DASH_SPEED := 14.5
+const DASH_DURATION := 0.42
+const DASH_COOLDOWN := 1.55
+# Three procedural dash poses are available per hero. Selected poses are the
+# zombie's low four-point crawl and the bat's tucked-wing dive.
+const ZOMBIE_DASH_VARIANT := 0
+const BAT_DASH_VARIANT := 2
+# Three fork thrusts were compared: a short jab, a broad shoulder-led lunge,
+# and an overhead stab. The shoulder-led lunge is selected for clear wind-up
+# and enough forward reach to visibly meet the player.
+const PITCHFORK_ATTACK_VARIANT := 1
 
 var player: CharacterBody3D
 var camera: Camera3D
@@ -96,6 +107,12 @@ var attack_busy := false
 var attack_index := 0
 var swing_serial := 0
 var attack_target: Node3D
+var attack_animation_tween: Tween
+var dash_timer := 0.0
+var dash_elapsed := 0.0
+var dash_cooldown_timer := 0.0
+var dash_direction := Vector3.FORWARD
+var dash_serial := 0
 var bat_projectiles: Array[Dictionary] = []
 var camera_yaw := 0.0
 var camera_pitch := deg_to_rad(32.0)
@@ -989,7 +1006,7 @@ func on_ui_scale_changed(value: float) -> void:
 func on_help_toggled(enabled: bool) -> void:
 	settings["show_help"] = enabled
 	if screen == "game":
-		hint.text = "WASD / стрелки — движение · ПКМ + тяни — камера · Esc — меню" if enabled else ""
+		hint.text = "WASD / стрелки — движение · Пробел — рывок · ПКМ + тяни — камера · Esc — меню" if enabled else ""
 	save_settings()
 
 func set_music_for_screen(which: String) -> void:
@@ -1217,7 +1234,7 @@ func show_screen(which: String) -> void:
 			hint.text = "Награда откроется после 30 побед и принятия здесь."
 		"game":
 			var attack_hint := "Мышь выпускает снаряды при приближении врага" if selected_character == "bat" else "Зомби автоматически бьёт врага когтями вблизи"
-			hint.text = "WASD / стрелки — движение     ПКМ + тяни мышь — камера     " + attack_hint + "     Esc — меню" if bool(settings["show_help"]) else ""
+			hint.text = "WASD / стрелки — движение     Пробел — рывок     ПКМ + тяни мышь — камера     " + attack_hint + "     Esc — меню" if bool(settings["show_help"]) else ""
 		"victory":
 			configure_panel(Vector2(32, 54), main_panel_size)
 			add_title("ВЫ ПРОШЛИ УРОВЕНЬ", 30)
@@ -1669,6 +1686,10 @@ func enter_arena() -> void:
 	round_slingshot_spawned = 0
 	round_elapsed = 0.0
 	round_spawn_clock = 1.0
+	dash_timer = 0.0
+	dash_elapsed = 0.0
+	dash_cooldown_timer = 0.0
+	dash_serial += 1
 	player.position = Vector3.ZERO
 	player.rotation.y = 0.0
 	camera_yaw = 0.0
@@ -1736,12 +1757,24 @@ func _physics_process(delta: float) -> void:
 				zombie_regen_clock = 0.0
 		else:
 			zombie_regen_clock = 0.0
+	dash_cooldown_timer = maxf(0.0, dash_cooldown_timer - delta)
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var move := Basis(Vector3.UP, camera_yaw) * Vector3(input.x, 0, input.y)
-	player.velocity = move * WALK_SPEED
+	var dash_was_active := dash_timer > 0.0
+	if dash_was_active:
+		dash_elapsed += delta
+		dash_timer = maxf(0.0, dash_timer - delta)
+		player.velocity = dash_direction * DASH_SPEED
+		update_dash_pose()
+	else:
+		player.velocity = move * WALK_SPEED
 	player.move_and_slide()
+	if dash_was_active and dash_timer <= 0.0:
+		reset_dash_pose()
 	var nearest_target := find_enemy_nearby()
-	if attack_busy and nearest_target != null:
+	if dash_was_active:
+		pass
+	elif attack_busy and nearest_target != null:
 		var toward_target: Vector3 = nearest_target.global_position - player.global_position
 		if toward_target.length_squared() > 0.001:
 			var attack_facing := atan2(-toward_target.x, -toward_target.z)
@@ -1749,7 +1782,7 @@ func _physics_process(delta: float) -> void:
 	elif move.length() > 0.05:
 		var target_rotation := atan2(-move.x, -move.z)
 		player.rotation.y = lerp_angle(player.rotation.y, target_rotation, TURN_SPEED * delta)
-	if not attack_busy:
+	if not dash_was_active and not attack_busy:
 		if nearest_target != null:
 			begin_attack(nearest_target)
 	update_camera()
@@ -1787,6 +1820,89 @@ func update_camera() -> void:
 		camera.global_position = player.global_position + offset
 		camera.look_at(player.global_position + Vector3(0, 1.0, 0), Vector3.UP)
 
+func start_dash() -> void:
+	if screen != "game" or level_choice_open or dash_timer > 0.0 or dash_cooldown_timer > 0.0:
+		return
+	if is_instance_valid(attack_animation_tween):
+		attack_animation_tween.kill()
+	attack_animation_tween = null
+	attack_busy = false
+	left_claw.monitoring = false
+	right_claw.monitoring = false
+	dash_serial += 1
+	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var move := Basis(Vector3.UP, camera_yaw) * Vector3(input.x, 0, input.y)
+	if move.length_squared() > 0.01:
+		dash_direction = move.normalized()
+	else:
+		dash_direction = -player.global_transform.basis.z
+	dash_direction.y = 0.0
+	dash_direction = dash_direction.normalized()
+	player.rotation.y = atan2(-dash_direction.x, -dash_direction.z)
+	dash_timer = DASH_DURATION
+	dash_elapsed = 0.0
+	dash_cooldown_timer = DASH_COOLDOWN
+
+func update_dash_pose() -> void:
+	var progress := clampf(dash_elapsed / DASH_DURATION, 0.0, 1.0)
+	var impact := sin(progress * PI)
+	if selected_character == "zombie":
+		var lean := -0.68
+		var crouch := -0.34
+		var arm_reach := 0.86
+		var arm_pump := 0.38
+		match ZOMBIE_DASH_VARIANT:
+			1:
+				# Variant 1: a higher shoulder-led burst.
+				lean = -0.40
+				crouch = -0.18
+				arm_reach = 0.58
+				arm_pump = 0.24
+			2:
+				# Variant 2: a deeper two-claw pounce.
+				lean = -0.90
+				crouch = -0.40
+				arm_reach = 1.02
+				arm_pump = 0.52
+		var stride := sin(dash_elapsed * 21.0)
+		zombie_visual.position = Vector3(0, crouch * impact, 0)
+		zombie_visual.rotation = Vector3(lean * impact, 0, sin(dash_elapsed * 11.0) * 0.035 * impact)
+		left_arm.rotation = Vector3(arm_reach + stride * arm_pump, -0.08, -0.58)
+		right_arm.rotation = Vector3(arm_reach - stride * arm_pump, 0.08, 0.58)
+		return
+	var dive := -0.68
+	var wing_force := 0.88
+	var body_drop := -0.11
+	match BAT_DASH_VARIANT:
+		0:
+			# Variant 0: a broad, power-flap charge.
+			dive = -0.43
+			wing_force = 1.10
+			body_drop = -0.04
+		1:
+			# Variant 1: a flatter, nearly silent glide.
+			dive = -0.82
+			wing_force = 0.20
+			body_drop = -0.10
+	var wing_cycle := sin(dash_elapsed * 18.0)
+	var wing_spread := 0.16 + wing_force * (0.50 + wing_cycle * 0.50)
+	bat_visual.position = Vector3(0, body_drop * impact, 0)
+	bat_visual.rotation = Vector3(dive * impact, 0, sin(dash_elapsed * 10.0) * 0.045 * impact)
+	bat_left_wing.rotation.z = -wing_spread
+	bat_right_wing.rotation.z = wing_spread
+
+func reset_dash_pose() -> void:
+	dash_timer = 0.0
+	dash_elapsed = 0.0
+	zombie_visual.position = Vector3.ZERO
+	zombie_visual.rotation = Vector3.ZERO
+	left_arm.rotation = Vector3(0, 0, -0.44)
+	right_arm.rotation = Vector3(0, 0, 0.44)
+	bat_visual.position = Vector3.ZERO
+	bat_visual.rotation = Vector3.ZERO
+	bat_left_wing.rotation = Vector3.ZERO
+	bat_right_wing.rotation = Vector3.ZERO
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F1:
@@ -1806,6 +1922,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			show_screen("game")
 			return
 	if screen != "game": return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:
+		start_dash()
+		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			camera_distance = maxf(5.5, camera_distance - 1.0)
@@ -1878,6 +1997,7 @@ func perform_swipe(which: int) -> void:
 			strike = Vector3(0.78, -side * 0.88, -side * 0.12)
 			follow = Vector3(0.70, -side * 1.02, -side * 0.14)
 	var tween := create_tween()
+	attack_animation_tween = tween
 	tween.set_trans(Tween.TRANS_CUBIC)
 	tween.set_ease(Tween.EASE_IN_OUT)
 	tween.tween_property(arm, "rotation", windup, 0.18)
@@ -1892,6 +2012,7 @@ func perform_swipe(which: int) -> void:
 func perform_bat_flap() -> void:
 	play_random_attack_sound()
 	var flap := create_tween()
+	attack_animation_tween = flap
 	flap.set_trans(Tween.TRANS_CUBIC)
 	flap.set_ease(Tween.EASE_IN_OUT)
 	flap.tween_property(bat_left_wing, "rotation:z", -1.05, 0.27)
@@ -1904,12 +2025,13 @@ func perform_bat_flap() -> void:
 	await flap.finished
 
 func launch_small_bat() -> void:
+	var current_dash_serial := dash_serial
 	var direction := -player.global_transform.basis.z.normalized()
 	launch_bat_projectile(direction)
 	if not profile["bat_talents"].has("echo_followup") or round_rng.randf() >= 0.15:
 		return
 	await get_tree().create_timer(0.3).timeout
-	if screen != "game" or selected_character != "bat":
+	if screen != "game" or selected_character != "bat" or dash_serial != current_dash_serial:
 		return
 	var target := find_bat_followup_target()
 	if not is_instance_valid(target):
@@ -2154,17 +2276,22 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 	add_capsule(parent, Vector3(-0.36, 0.96, -0.06), 0.115, 0.45, shirt)
 	add_capsule(parent, Vector3(-0.39, 0.70, -0.18), 0.09, 0.34, shirt)
 	add_ball(parent, Vector3(-0.40, 0.52, -0.23), Vector3(0.095, 0.10, 0.08), skin)
-	add_capsule(parent, Vector3(0.36, 0.98, -0.02), 0.115, 0.43, shirt)
-	add_capsule(parent, Vector3(0.40, 0.78, -0.18), 0.09, 0.32, shirt)
-	add_ball(parent, Vector3(0.42, 0.62, -0.31), Vector3(0.10, 0.11, 0.10), skin)
+	var pitchfork_arm := Node3D.new()
+	pitchfork_arm.name = "PitchforkArmPivot"
+	pitchfork_arm.position = Vector3(0.36, 0.98, -0.02)
+	parent.add_child(pitchfork_arm)
+	add_capsule(pitchfork_arm, Vector3.ZERO, 0.115, 0.43, shirt)
+	add_capsule(pitchfork_arm, Vector3(0.04, -0.20, -0.16), 0.09, 0.32, shirt)
+	add_ball(pitchfork_arm, Vector3(0.06, -0.36, -0.29), Vector3(0.10, 0.11, 0.10), skin)
 	if use_slingshot:
 		parent.set_meta("slingshot_weapon", make_slingshot(parent))
 		return
 	# The selected field fork uses a visible crossbar and three separated steel prongs.
 	var fork := Node3D.new()
-	fork.position = Vector3(0.42, 0.87, -0.36)
+	fork.name = "PitchforkWeapon"
+	fork.position = Vector3(0.06, -0.11, -0.34)
 	fork.rotation.z = deg_to_rad(-18)
-	parent.add_child(fork)
+	pitchfork_arm.add_child(fork)
 	var pole := CylinderMesh.new()
 	pole.top_radius = 0.028
 	pole.bottom_radius = 0.045
@@ -2194,6 +2321,27 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 		tine_mesh.material_override = iron
 		tine_mesh.position = Vector3(tine_x, 0.77, 0)
 		fork.add_child(tine_mesh)
+	# A hidden physics shape follows the fork during the thrust. The strike is
+	# checked at the fully extended pose, so damage lands on visible contact.
+	var strike_area := Area3D.new()
+	strike_area.name = "PitchforkStrikeVolume"
+	strike_area.collision_layer = 0
+	strike_area.collision_mask = 1
+	strike_area.monitoring = false
+	strike_area.monitorable = false
+	fork.add_child(strike_area)
+	var strike_shape := CollisionShape3D.new()
+	var strike_capsule := CapsuleShape3D.new()
+	strike_capsule.radius = 0.18
+	strike_capsule.height = 1.38
+	strike_shape.shape = strike_capsule
+	strike_shape.position.y = 0.70
+	strike_area.add_child(strike_shape)
+	parent.set_meta("pitchfork_weapon", fork)
+	parent.set_meta("pitchfork_arm", pitchfork_arm)
+	parent.set_meta("pitchfork_hit_shape", strike_shape)
+	parent.set_meta("pitchfork_attacking", false)
+	parent.set_meta("pitchfork_attack_serial", 0)
 
 func make_slingshot(parent: Node3D) -> Node3D:
 	var sling := Node3D.new()
@@ -2235,19 +2383,113 @@ func update_peasants(delta: float) -> void:
 		if bool(enemy.get_meta("is_slingshot", false)):
 			update_slingshot_peasant(enemy, toward, distance, delta)
 			continue
-		if distance > 1.4:
+		if bool(enemy.get_meta("pitchfork_attacking", false)):
+			enemy.velocity = Vector3.ZERO
+		elif distance > 1.4:
 			var overtime_speedup := 1.0 + maxf(0.0, round_elapsed - 60.0) * 0.10 if current_round == 1 else 1.0
 			enemy.velocity = toward.normalized() * 3.0 * overtime_speedup
 		else:
 			enemy.velocity = Vector3.ZERO
 			var attack_clock := float(enemy.get_meta("attack_clock")) - delta
 			if attack_clock <= 0.0:
-				damage_player(1)
-				attack_clock = 1.25
+				attack_clock = 1.55
 				enemy.set_meta("attack_clock", attack_clock)
+				animate_pitchfork_attack(enemy)
 			else: enemy.set_meta("attack_clock", attack_clock)
 		enemy.move_and_slide()
 	if player_health <= 0: finish_run(false)
+
+func animate_pitchfork_attack(enemy: CharacterBody3D) -> void:
+	if not is_instance_valid(enemy) or screen != "game" or bool(enemy.get_meta("pitchfork_attacking", false)):
+		return
+	var fork = enemy.get_meta("pitchfork_weapon", null)
+	var arm = enemy.get_meta("pitchfork_arm", null)
+	if not is_instance_valid(fork) or not is_instance_valid(arm):
+		return
+	var rest_position := Vector3(0.06, -0.11, -0.34)
+	var rest_rotation := Vector3(0.0, 0.0, deg_to_rad(-18.0))
+	var windup_position: Vector3
+	var windup_rotation: Vector3
+	var thrust_position: Vector3
+	var thrust_rotation: Vector3
+	var windup_arm_rotation: Vector3
+	var thrust_arm_rotation: Vector3
+	var windup_time: float
+	var thrust_time: float
+	var recover_time: float
+	match PITCHFORK_ATTACK_VARIANT:
+		0: # Compact jab: quick, but less readable from a distance.
+			windup_position = Vector3(0.06, -0.11, -0.06)
+			windup_rotation = Vector3(0.08, 0.0, deg_to_rad(-30.0))
+			thrust_position = Vector3(0.06, -0.11, -0.56)
+			thrust_rotation = Vector3(-1.34, 0.0, deg_to_rad(-4.0))
+			windup_arm_rotation = Vector3(-0.10, 0.0, deg_to_rad(0.10))
+			thrust_arm_rotation = Vector3(0.18, 0.0, deg_to_rad(-0.02))
+			windup_time = 0.14
+			thrust_time = 0.11
+			recover_time = 0.18
+		1: # Selected: shoulder pull-back, grounded two-handed-feeling drive, clear recoil.
+			windup_position = Vector3(0.06, -0.08, 0.07)
+			windup_rotation = Vector3(0.22, 0.0, deg_to_rad(-34.0))
+			thrust_position = Vector3(0.06, -0.11, -0.80)
+			thrust_rotation = Vector3(-1.48, 0.0, deg_to_rad(-2.0))
+			windup_arm_rotation = Vector3(-0.20, 0.0, deg_to_rad(0.14))
+			thrust_arm_rotation = Vector3(0.28, 0.0, deg_to_rad(-0.04))
+			windup_time = 0.22
+			thrust_time = 0.15
+			recover_time = 0.24
+		_:
+			windup_position = Vector3(0.06, 0.12, -0.04)
+			windup_rotation = Vector3(0.55, 0.0, deg_to_rad(-24.0))
+			thrust_position = Vector3(0.06, -0.12, -0.64)
+			thrust_rotation = Vector3(-1.18, 0.0, deg_to_rad(3.0))
+			windup_arm_rotation = Vector3(-0.22, 0.0, deg_to_rad(0.10))
+			thrust_arm_rotation = Vector3(0.22, 0.0, deg_to_rad(-0.02))
+			windup_time = 0.24
+			thrust_time = 0.17
+			recover_time = 0.25
+	var serial := int(enemy.get_meta("pitchfork_attack_serial", 0)) + 1
+	enemy.set_meta("pitchfork_attack_serial", serial)
+	enemy.set_meta("pitchfork_attacking", true)
+	var tween := create_tween()
+	tween.set_trans(Tween.TRANS_CUBIC)
+	tween.set_ease(Tween.EASE_OUT)
+	tween.tween_property(fork, "position", windup_position, windup_time)
+	tween.parallel().tween_property(fork, "rotation", windup_rotation, windup_time)
+	tween.parallel().tween_property(arm, "rotation", windup_arm_rotation, windup_time)
+	tween.set_ease(Tween.EASE_IN)
+	tween.tween_property(fork, "position", thrust_position, thrust_time)
+	tween.parallel().tween_property(fork, "rotation", thrust_rotation, thrust_time)
+	tween.parallel().tween_property(arm, "rotation", thrust_arm_rotation, thrust_time)
+	tween.tween_callback(apply_pitchfork_hit.bind(enemy, serial))
+	tween.set_ease(Tween.EASE_OUT)
+	tween.tween_property(fork, "position", rest_position, recover_time)
+	tween.parallel().tween_property(fork, "rotation", rest_rotation, recover_time)
+	tween.parallel().tween_property(arm, "rotation", Vector3.ZERO, recover_time)
+	tween.tween_callback(func():
+		if is_instance_valid(enemy) and int(enemy.get_meta("pitchfork_attack_serial", -1)) == serial:
+			enemy.set_meta("pitchfork_attacking", false)
+	)
+
+func apply_pitchfork_hit(enemy: CharacterBody3D, serial: int) -> void:
+	if not is_instance_valid(enemy) or screen != "game" or not is_instance_valid(player):
+		return
+	if int(enemy.get_meta("pitchfork_attack_serial", -1)) != serial:
+		return
+	var strike_shape = enemy.get_meta("pitchfork_hit_shape", null)
+	if not is_instance_valid(strike_shape) or strike_shape.shape == null:
+		return
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = strike_shape.shape
+	query.transform = strike_shape.global_transform
+	query.collision_mask = 1
+	query.collide_with_bodies = true
+	query.collide_with_areas = false
+	query.exclude = [enemy.get_rid()]
+	for result in get_world_3d().direct_space_state.intersect_shape(query, 12):
+		if result.get("collider") == player:
+			damage_player(1)
+			return
 
 func update_slingshot_peasant(enemy: CharacterBody3D, toward: Vector3, distance: float, delta: float) -> void:
 	var direction := toward.normalized() if distance > 0.001 else Vector3.FORWARD

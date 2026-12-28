@@ -17,7 +17,7 @@ Open this folder in the Godot Project Manager, then run `main.tscn` (F6) or the 
 | Menus and HUD | Screen layout, character/map selection, health and round display | `make_interface`, `show_screen`, `update_hud` |
 | Profile and talents | Per-hero meta XP, locked passive nodes, bat unlock achievement | `load_profile`, `award_meta_experience`, `unlock_talent`, `register_enemy_defeated` |
 | Player controls and attacks | Movement, camera, auto attacks and bat projectiles | `_physics_process`, `_unhandled_input`, `begin_attack` |
-| Enemies and rounds | Pitchfork and slingshot peasants, stone projectiles, round progression | `update_waves`, `spawn_peasant`, `update_peasants`, `damage_enemy` |
+| Enemies and rounds | Pitchfork and slingshot peasants, stone projectiles, round progression | `update_waves`, `spawn_peasant`, `update_peasants`, `animate_pitchfork_attack`, `damage_enemy` |
 | Boss | Crowned boar model and ability state machine | `spawn_boss`, `update_boss` |
 
 ## Current play and debug controls
@@ -26,7 +26,9 @@ Open this folder in the Godot Project Manager, then run `main.tscn` (F6) or the 
 - Bat passive: 15% chance to fire a follow-up projectile 0.3 seconds after the main shot, aimed at the second-closest enemy when available.
 - Round 2 guarantees two pitchfork peasants and one slingshot peasant. Round 3 keeps slingshot peasants to at most one quarter of spawns.
 - `Esc` opens the pause menu; **Сдаться и сохранить мета-опыт** ends the run and keeps earned profile XP.
+- `Space` performs a short dash with a hero-specific animation; it has a 1.55-second cooldown.
 - `F1` opens the developer panel. It can grant meta XP, spawn enemies or the boss, toggle invulnerability, and grant a run level.
+- Pitchfork peasants telegraph a shoulder-led thrust. The attack checks a capsule volume along the extended fork and deals damage only when that volume touches the player.
 
 ## Working in parallel
 
