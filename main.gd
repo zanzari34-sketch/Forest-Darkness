@@ -490,19 +490,28 @@ func make_bat_wing(parent: Node3D, left_side: bool, wing_material: Material) -> 
 	var direction := -1.0 if left_side else 1.0
 	var vertices := PackedVector3Array([
 		Vector3.ZERO,
-		Vector3(direction * 1.42, 0.48, 0),
-		Vector3(direction * 1.10, -0.28, 0),
-		Vector3(direction * 0.84, 0.18, 0),
-		Vector3(direction * 0.61, -0.34, 0),
-		Vector3(direction * 0.41, 0.12, 0),
-		Vector3(direction * 0.22, -0.24, 0),
-		Vector3(0, -0.12, 0)
+		Vector3(direction * 1.42, 0.48, -0.02),
+		Vector3(direction * 1.10, -0.28, 0.10),
+		Vector3(direction * 0.84, 0.18, 0.04),
+		Vector3(direction * 0.61, -0.34, 0.10),
+		Vector3(direction * 0.41, 0.12, 0.04),
+		Vector3(direction * 0.22, -0.24, 0.08),
+		Vector3(0, -0.12, 0.02)
 	])
 	var indices := PackedInt32Array([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7])
+	# Second offset membrane surface gives the wing visible thickness and a curved profile.
+	var shell_vertices := vertices.duplicate()
+	for vertex in vertices:
+		shell_vertices.append(vertex + Vector3(0, 0, -0.09))
+	var shell_indices := indices.duplicate()
+	for i in range(0, indices.size(), 3):
+		shell_indices.append(indices[i] + vertices.size())
+		shell_indices.append(indices[i + 2] + vertices.size())
+		shell_indices.append(indices[i + 1] + vertices.size())
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_INDEX] = indices
+	arrays[Mesh.ARRAY_VERTEX] = shell_vertices
+	arrays[Mesh.ARRAY_INDEX] = shell_indices
 	var wing_mesh := ArrayMesh.new()
 	wing_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	var surface := MeshInstance3D.new()
@@ -511,17 +520,23 @@ func make_bat_wing(parent: Node3D, left_side: bool, wing_material: Material) -> 
 	surface_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	surface.material_override = surface_material
 	pivot.add_child(surface)
-	for end_x in [0.30, 0.58, 0.82, 1.04]:
-		var vein := MeshInstance3D.new()
-		var line := BoxMesh.new()
-		line.size = Vector3(end_x, 0.025, 0.025)
-		vein.mesh = line
-		vein.material_override = material(Color("8a7180"), 0.8)
-		vein.position = Vector3(direction * end_x * 0.5, 0.015, -0.015)
-		vein.rotation.z = direction * 0.12
-		pivot.add_child(vein)
+	var bone_mat := material(Color("a887a0"), 0.58)
+	for tip in [Vector3(direction * 1.36, 0.40, -0.015), Vector3(direction * 1.08, -0.23, -0.015), Vector3(direction * 0.82, 0.13, -0.015), Vector3(direction * 0.59, -0.29, -0.015), Vector3(direction * 0.39, 0.08, -0.015), Vector3(direction * 0.21, -0.19, -0.015)]:
+		add_bat_rib(pivot, Vector3.ZERO, tip, bone_mat)
 	parent.add_child(pivot)
 	return pivot
+
+func add_bat_rib(parent: Node3D, from: Vector3, to: Vector3, rib_material: Material) -> void:
+	var segment := MeshInstance3D.new()
+	var rib := CapsuleMesh.new()
+	var delta := to - from
+	rib.radius = 0.026
+	rib.height = delta.length() + 0.04
+	segment.mesh = rib
+	segment.material_override = rib_material
+	segment.position = (from + to) * 0.5
+	segment.quaternion = Quaternion(Vector3.UP, delta.normalized())
+	parent.add_child(segment)
 
 func set_character_visuals() -> void:
 	if zombie_visual == null or bat_visual == null:
@@ -1260,7 +1275,7 @@ func begin_attack(target: Node3D) -> void:
 		player.rotation.y = atan2(-facing.x, -facing.z)
 	if selected_character == "bat":
 		await perform_bat_flap()
-		await get_tree().create_timer(0.35).timeout
+		await get_tree().create_timer(0.62).timeout
 		attack_busy = false
 		return
 	var current := attack_index
@@ -1298,13 +1313,13 @@ func perform_bat_flap() -> void:
 	var flap := create_tween()
 	flap.set_trans(Tween.TRANS_CUBIC)
 	flap.set_ease(Tween.EASE_IN_OUT)
-	flap.tween_property(bat_left_wing, "rotation:z", -0.82, 0.16)
-	flap.parallel().tween_property(bat_right_wing, "rotation:z", 0.82, 0.16)
+	flap.tween_property(bat_left_wing, "rotation:z", -1.05, 0.27)
+	flap.parallel().tween_property(bat_right_wing, "rotation:z", 1.05, 0.27)
 	flap.tween_callback(launch_small_bat)
-	flap.tween_property(bat_left_wing, "rotation:z", 0.48, 0.19)
-	flap.parallel().tween_property(bat_right_wing, "rotation:z", -0.48, 0.19)
-	flap.tween_property(bat_left_wing, "rotation:z", 0.0, 0.18)
-	flap.parallel().tween_property(bat_right_wing, "rotation:z", 0.0, 0.18)
+	flap.tween_property(bat_left_wing, "rotation:z", 0.68, 0.31)
+	flap.parallel().tween_property(bat_right_wing, "rotation:z", -0.68, 0.31)
+	flap.tween_property(bat_left_wing, "rotation:z", 0.0, 0.28)
+	flap.parallel().tween_property(bat_right_wing, "rotation:z", 0.0, 0.28)
 	await flap.finished
 
 func launch_small_bat() -> void:
