@@ -24,6 +24,17 @@ const DOG_BITE_RANGE := 1.55
 const DIFFICULTY_IDS := ["normal", "hard", "impossible", "torment"]
 const DIFFICULTY_NAMES := {"normal": "ОБЫЧНАЯ", "hard": "СЛОЖНАЯ", "impossible": "НЕВОЗМОЖНАЯ", "torment": "ИСТЯЗАНИЕ"}
 
+const WEAPON_DATA := {
+	"zombie_iron_claws": {"character": "zombie", "name": "Стальные костяшки", "rarity": "common", "effect": "+10% к скорости атак.", "attack_rate": 1.10, "reach": 0.0, "knockback": 1.0, "echo": 0.0, "projectile_radius": 0.0, "volley": 1, "special": ""},
+	"zombie_bone_sickles": {"character": "zombie", "name": "Костяные серпы", "rarity": "rare", "effect": "+18% к досягаемости когтей и +18% к отталкиванию.", "attack_rate": 1.0, "reach": 0.18, "knockback": 1.18, "echo": 0.0, "projectile_radius": 0.0, "volley": 1, "special": ""},
+	"zombie_grave_talons": {"character": "zombie", "name": "Когти Пожирателя", "rarity": "legendary", "effect": "+8% к скорости атаки и гнилой всплеск по соседям через каждые 4 попадания.", "attack_rate": 1.08, "reach": 0.10, "knockback": 1.12, "echo": 0.0, "projectile_radius": 0.0, "volley": 1, "special": "grave_burst"},
+	"bat_dusk_membranes": {"character": "bat", "name": "Сумрачные перепонки", "rarity": "common", "effect": "+10% к скорости взмаха и +8% к размеру снаряда.", "attack_rate": 1.10, "reach": 0.0, "knockback": 1.0, "echo": 0.0, "projectile_radius": 0.08, "volley": 1, "special": ""},
+	"bat_bone_swarm": {"character": "bat", "name": "Стая костяных крыльев", "rarity": "rare", "effect": "+12 процентных пунктов к шансу эхо-атаки и +10% к размеру снаряда.", "attack_rate": 1.0, "reach": 0.0, "knockback": 1.0, "echo": 0.12, "projectile_radius": 0.10, "volley": 1, "special": ""},
+	"bat_blood_moon": {"character": "bat", "name": "Крылья Кровавой Луны", "rarity": "legendary", "effect": "Выпускает веер из 3 летучих мышей; +8% к скорости атак.", "attack_rate": 1.08, "reach": 0.0, "knockback": 1.0, "echo": 0.08, "projectile_radius": 0.05, "volley": 3, "special": "blood_moon_volley"}
+}
+const WEAPON_RARITY_NAMES := {"common": "ОБЫЧНОЕ", "rare": "РЕДКОЕ", "legendary": "ЛЕГЕНДАРНОЕ"}
+const WEAPON_RARITY_COLORS := {"common": Color("c4c7c1"), "rare": Color("71b9ff"), "legendary": Color("f0c45e")}
+
 var player: CharacterBody3D
 var camera: Camera3D
 var forest_root: Node3D
@@ -61,7 +72,7 @@ var boss_health_label: Label
 var boss_health_bar: ProgressBar
 var selected_character := "zombie"
 var selected_map := "forest"
-var profile := {"forest_kills": 0, "bat_achievement_ready": false, "bat_unlocked": false, "normal_completed": false, "selected_difficulty": "normal", "zombie_meta_xp": 0, "bat_meta_xp": 0, "zombie_talents": [], "bat_talents": [], "talent_schema": 1}
+var profile := {"forest_kills": 0, "bat_achievement_ready": false, "bat_unlocked": false, "normal_completed": false, "selected_difficulty": "normal", "zombie_meta_xp": 0, "bat_meta_xp": 0, "zombie_talents": [], "bat_talents": [], "zombie_weapon_collection": [], "bat_weapon_collection": [], "zombie_equipped_weapon": "", "bat_equipped_weapon": "", "talent_schema": 1}
 var selected_difficulty := "normal"
 var player_health := 10
 var player_max_health := 10
@@ -80,6 +91,7 @@ var run_projectile_radius_bonus := 0.0
 var run_projectile_life_bonus := 0.0
 var run_claw_reach_bonus := 0.0
 var zombie_hits_since_burst := 0
+var weapon_hits_since_burst := 0
 var xp_label: Label
 var xp_bar: ProgressBar
 var level_up_overlay: Control
@@ -473,6 +485,8 @@ func make_player() -> void:
 	right_claw = make_claw_area(right_arm, "RightClaw", metal, bone)
 	make_bat_visual()
 	set_character_visuals()
+	apply_equipped_weapon_visuals(zombie_visual, "zombie")
+	apply_equipped_weapon_visuals(bat_visual, "bat")
 	# Camera is a world-space follower, never a child of the rotating character.
 	camera = Camera3D.new()
 	camera.current = true
@@ -583,8 +597,10 @@ func make_bat_visual() -> void:
 		add_ball(bat_visual, Vector3(side * 0.15, 1.33, -0.255), Vector3(0.075, 0.07, 0.045), eye_mat)
 		add_capsule(bat_visual, Vector3(side * 0.11, 0.38, 0.015), 0.055, 0.22, fur_light)
 	bat_left_wing = make_bat_wing(bat_visual, true, fur_light)
+	bat_left_wing.name = "LeftWing"
 	bat_left_wing.position = Vector3(-0.15, 1.17, 0.02)
 	bat_right_wing = make_bat_wing(bat_visual, false, fur_light)
+	bat_right_wing.name = "RightWing"
 	bat_right_wing.position = Vector3(0.15, 1.17, 0.02)
 
 func make_bat_wing(parent: Node3D, left_side: bool, wing_material: Material) -> Node3D:
@@ -617,6 +633,7 @@ func make_bat_wing(parent: Node3D, left_side: bool, wing_material: Material) -> 
 	var wing_mesh := ArrayMesh.new()
 	wing_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	var surface := MeshInstance3D.new()
+	surface.name = "WingMembrane"
 	surface.mesh = wing_mesh
 	var surface_material := wing_material as StandardMaterial3D
 	surface_material.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -656,6 +673,7 @@ func update_character_preview() -> void:
 	preview_model = source.duplicate() as Node3D
 	preview_model.position = Vector3.ZERO
 	preview_model.basis = preview_rotation_basis
+	apply_equipped_weapon_visuals(preview_model, selected_character)
 	preview_world_root.add_child(preview_model)
 
 func _on_preview_gui_input(event: InputEvent) -> void:
@@ -670,6 +688,103 @@ func _on_preview_gui_input(event: InputEvent) -> void:
 		preview_model.rotate_object_local(Vector3.RIGHT, motion.relative.y * 0.012)
 		preview_rotation_basis = preview_model.basis.orthonormalized()
 		preview_container.accept_event()
+
+func apply_equipped_weapon_visuals(model_root: Node3D, character_id: String) -> void:
+	if not is_instance_valid(model_root):
+		return
+	var weapon_id := get_equipped_weapon_id(character_id)
+	if character_id == "zombie":
+		for claw_name in ["LeftClaw", "RightClaw"]:
+			var claw := model_root.find_child(claw_name, true, false) as Area3D
+			if claw == null:
+				continue
+			var old_adornment := claw.get_node_or_null("WeaponAdornment")
+			if old_adornment != null:
+				claw.remove_child(old_adornment)
+				old_adornment.queue_free()
+			if weapon_id.is_empty() or not WEAPON_DATA.has(weapon_id):
+				continue
+			var side := -1.0 if claw_name == "LeftClaw" else 1.0
+			var adornment := Node3D.new()
+			adornment.name = "WeaponAdornment"
+			claw.add_child(adornment)
+			make_zombie_weapon_adornment(adornment, weapon_id, side)
+	elif character_id == "bat":
+		for wing_info in [["LeftWing", -1.0], ["RightWing", 1.0]]:
+			var wing := model_root.get_node_or_null(String(wing_info[0])) as Node3D
+			if wing == null:
+				continue
+			var old_adornment := wing.get_node_or_null("WeaponAdornment")
+			if old_adornment != null:
+				wing.remove_child(old_adornment)
+				old_adornment.queue_free()
+			if weapon_id.is_empty() or not WEAPON_DATA.has(weapon_id):
+				continue
+			var adornment := Node3D.new()
+			adornment.name = "WeaponAdornment"
+			wing.add_child(adornment)
+			make_bat_weapon_adornment(adornment, weapon_id, float(wing_info[1]))
+
+func make_zombie_weapon_adornment(parent: Node3D, weapon_id: String, side: float) -> void:
+	var iron := material(Color("4b5150"), 0.48)
+	var bronze := material(Color("b18a4d"), 0.40, true)
+	var bone := material(Color("e2d5b1"), 0.78)
+	var dark := material(Color("292323"), 0.34)
+	var rune := material(Color("ad2837"), 0.28, true)
+	match weapon_id:
+		"zombie_iron_claws":
+			add_box(parent, Vector3(0, -0.65, -0.34), Vector3(0.43, 0.16, 0.24), iron)
+			for rivet_x in [-0.14, 0.14]:
+				add_ball(parent, Vector3(rivet_x, -0.65, -0.47), Vector3(0.045, 0.045, 0.045), bronze)
+			add_box(parent, Vector3(side * 0.15, -0.76, -0.57), Vector3(0.08, 0.08, 0.22), bronze, Vector3(0, side * 0.10, 0))
+		"zombie_bone_sickles":
+			add_box(parent, Vector3(0, -0.65, -0.34), Vector3(0.45, 0.19, 0.29), bone)
+			for claw_index in range(3):
+				var x := (float(claw_index) - 1.0) * 0.14
+				add_weapon_talon(parent, Vector3(x, -0.69, -0.55), 0.52, 0.065, bone, (float(claw_index) - 1.0) * 0.16)
+				add_ball(parent, Vector3(x, -0.62, -0.48), Vector3(0.045, 0.045, 0.045), material(Color("71624b"), 0.7))
+		"zombie_grave_talons":
+			add_box(parent, Vector3(0, -0.65, -0.34), Vector3(0.48, 0.21, 0.30), dark)
+			add_box(parent, Vector3(0, -0.54, -0.44), Vector3(0.32, 0.045, 0.12), bronze)
+			for claw_index in range(4):
+				var x := (float(claw_index) - 1.5) * 0.12
+				add_weapon_talon(parent, Vector3(x, -0.69, -0.57), 0.58, 0.052, bronze if claw_index % 2 == 0 else dark, (float(claw_index) - 1.5) * 0.12)
+			add_ball(parent, Vector3(0, -0.59, -0.52), Vector3(0.075, 0.065, 0.045), rune)
+
+func add_weapon_talon(parent: Node3D, at: Vector3, length: float, radius: float, talon_material: Material, bend: float) -> void:
+	var talon := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = 0.008
+	mesh.bottom_radius = radius
+	mesh.height = length
+	talon.mesh = mesh
+	talon.material_override = talon_material
+	talon.position = at
+	talon.rotation = Vector3(-PI * 0.5, 0, bend)
+	parent.add_child(talon)
+
+func make_bat_weapon_adornment(parent: Node3D, weapon_id: String, side: float) -> void:
+	var bone := material(Color("b9a6c8"), 0.55)
+	var silver := material(Color("d6d1de"), 0.34, true)
+	var gold := material(Color("e2bd64"), 0.30, true)
+	var blood := material(Color("bd344b"), 0.28, true)
+	var root := Vector3(0, 0, -0.01)
+	match weapon_id:
+		"bat_dusk_membranes":
+			add_bat_rib(parent, root, Vector3(side * 1.12, -0.25, 0.03), bone)
+			add_bat_rib(parent, root, Vector3(side * 0.78, 0.12, 0.03), bone)
+			add_ball(parent, Vector3(side * 0.22, -0.04, -0.015), Vector3(0.065, 0.06, 0.05), material(Color("77658d"), 0.38, true))
+		"bat_bone_swarm":
+			for tip in [Vector3(side * 1.28, 0.36, 0.03), Vector3(side * 1.00, -0.20, 0.03), Vector3(side * 0.69, -0.28, 0.03)]:
+				add_bat_rib(parent, root, tip, bone)
+			add_ball(parent, Vector3(side * 0.25, -0.02, -0.025), Vector3(0.075, 0.07, 0.05), silver)
+			add_ball(parent, Vector3(side * 0.53, -0.08, -0.015), Vector3(0.045, 0.045, 0.04), gold)
+		"bat_blood_moon":
+			for tip in [Vector3(side * 1.34, 0.40, 0.045), Vector3(side * 1.08, -0.24, 0.045), Vector3(side * 0.80, 0.14, 0.045), Vector3(side * 0.58, -0.30, 0.045)]:
+				add_bat_rib(parent, root, tip, gold)
+			add_ball(parent, Vector3(side * 0.25, -0.04, -0.035), Vector3(0.09, 0.08, 0.06), blood)
+			add_ball(parent, Vector3(side * 0.56, 0.02, -0.015), Vector3(0.05, 0.05, 0.04), silver)
+			add_bat_rib(parent, Vector3(side * 0.40, -0.04, -0.02), Vector3(side * 1.38, -0.12, 0.04), material(Color("53233b"), 0.5, true))
 
 func make_empty_inventory_slot(slot_size: float) -> Control:
 	var slot := PanelContainer.new()
@@ -689,6 +804,44 @@ func make_empty_inventory_slot(slot_size: float) -> Control:
 	slot.add_child(mark)
 	return slot
 
+func make_equipped_weapon_slot(slot_size: float) -> Control:
+	var weapon_id := get_equipped_weapon_id(selected_character)
+	var item: Dictionary = WEAPON_DATA[weapon_id] if not weapon_id.is_empty() and WEAPON_DATA.has(weapon_id) else {}
+	var rarity := String(item.get("rarity", ""))
+	var border := WEAPON_RARITY_COLORS[rarity] if WEAPON_RARITY_COLORS.has(rarity) else Color("d5c293")
+	var slot := PanelContainer.new()
+	slot.custom_minimum_size = Vector2(slot_size, slot_size)
+	slot.tooltip_text = String(item.get("effect", "Врожденное оружие героя. Предмет можно будет получить с босса."))
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("1c211d", 0.96)
+	style.border_color = border
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(4)
+	style.content_margin_left = 3
+	style.content_margin_right = 3
+	style.content_margin_top = 3
+	style.content_margin_bottom = 3
+	slot.add_theme_stylebox_override("panel", style)
+	var stack := VBoxContainer.new()
+	stack.alignment = BoxContainer.ALIGNMENT_CENTER
+	stack.add_theme_constant_override("separation", 1)
+	slot.add_child(stack)
+	var heading := Label.new()
+	heading.text = "ОРУЖИЕ"
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	heading.add_theme_font_size_override("font_size", 8)
+	heading.add_theme_color_override("font_color", Color("d5c293"))
+	stack.add_child(heading)
+	var name := Label.new()
+	name.text = String(item.get("name", "Когти" if selected_character == "zombie" else "Крылья"))
+	name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	name.add_theme_font_size_override("font_size", 9)
+	name.add_theme_color_override("font_color", border)
+	stack.add_child(name)
+	return slot
+
 func build_inventory_preview_slots() -> void:
 	var old_group := preview_frame.get_node_or_null("InventorySlotsGroup")
 	if old_group != null:
@@ -699,10 +852,11 @@ func build_inventory_preview_slots() -> void:
 	group.size = preview_frame.size
 	group.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var title := Label.new()
-	title.text = "СНАРЯЖЕНИЕ · 6 СЛОТОВ"
+	title.text = "ЭКИПИРОВКА · ОРУЖИЕ И ПУСТЫЕ СЛОТЫ"
 	title.position = Vector2(32, preview_frame.size.y - 218)
 	title.size = Vector2(preview_frame.size.x - 64, 18)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title.add_theme_font_size_override("font_size", 12)
 	title.add_theme_color_override("font_color", Color("d5c293"))
 	group.add_child(title)
@@ -711,7 +865,8 @@ func build_inventory_preview_slots() -> void:
 	slots.add_theme_constant_override("h_separation", 10)
 	slots.add_theme_constant_override("v_separation", 8)
 	slots.position = Vector2((preview_frame.size.x - 224) * 0.5, preview_frame.size.y - 194)
-	for index in range(6):
+	slots.add_child(make_equipped_weapon_slot(68))
+	for index in range(5):
 		slots.add_child(make_empty_inventory_slot(68))
 	group.add_child(slots)
 	preview_frame.add_child(group)
@@ -1445,8 +1600,7 @@ func show_screen(which: String) -> void:
 			hint.text = "Когти и кисти зомби остаются отдельными заменяемыми деталями."
 		"inventory":
 			add_title("ИНВЕНТАРЬ", 26)
-			add_label("Сумка персонажа", 15, Color("d5c293"))
-			add_label("Здесь будут храниться найденные предметы.", 13, Color("aeb6a7"))
+			add_label("Персональный инвентарь выбранного героя", 13, Color("aeb6a7"))
 			var character_picker := HBoxContainer.new()
 			character_picker.add_theme_constant_override("separation", 8)
 			content.add_child(character_picker)
@@ -1458,18 +1612,9 @@ func show_screen(which: String) -> void:
 			bat_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			bat_picker.disabled = not bool(profile["bat_unlocked"])
 			bat_picker.add_theme_stylebox_override("normal", button_style(Color("414b35") if selected_character == "bat" else Color("29362f")))
-			var bag_grid := GridContainer.new()
-			bag_grid.columns = 4
-			bag_grid.add_theme_constant_override("h_separation", 8)
-			bag_grid.add_theme_constant_override("v_separation", 8)
-			bag_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-			for index in range(16):
-				bag_grid.add_child(make_empty_inventory_slot(56))
-			content.add_child(bag_grid)
-			add_label("Предметы появятся здесь позже.", 12, Color("879286"))
-			add_spacer(4)
+			build_personal_weapon_inventory(selected_character)
 			add_button("Назад", func(): show_screen("menu"))
-			hint.text = "Слоты пока пусты и не влияют на персонажа."
+			hint.text = "Оружие и его варианты хранятся отдельно для каждого героя."
 		"map":
 			add_title("ВЫБОР КАРТЫ", 25)
 			add_label("Наведи на картинку для предпросмотра", 14, Color("aeb6a7"))
@@ -1804,8 +1949,60 @@ func load_profile() -> void:
 			bat_talents.erase("echo_followup")
 		profile["zombie_talents"] = zombie_talents
 		profile["bat_talents"] = bat_talents
+		var zombie_weapons: Array = parsed.get("zombie_weapon_collection", []) if parsed.get("zombie_weapon_collection", []) is Array else []
+		var bat_weapons: Array = parsed.get("bat_weapon_collection", []) if parsed.get("bat_weapon_collection", []) is Array else []
+		profile["zombie_weapon_collection"] = sanitize_weapon_collection(zombie_weapons, "zombie")
+		profile["bat_weapon_collection"] = sanitize_weapon_collection(bat_weapons, "bat")
+		profile["zombie_equipped_weapon"] = String(parsed.get("zombie_equipped_weapon", ""))
+		profile["bat_equipped_weapon"] = String(parsed.get("bat_equipped_weapon", ""))
+		if not profile["zombie_weapon_collection"].has(profile["zombie_equipped_weapon"]):
+			profile["zombie_equipped_weapon"] = ""
+		if not profile["bat_weapon_collection"].has(profile["bat_equipped_weapon"]):
+			profile["bat_equipped_weapon"] = ""
 		profile["talent_schema"] = 1
 		save_profile()
+
+func sanitize_weapon_collection(items: Array, character_id: String) -> Array:
+	var cleaned: Array = []
+	for item in items:
+		var weapon_id := String(item)
+		if WEAPON_DATA.has(weapon_id) and String(WEAPON_DATA[weapon_id].character) == character_id and not cleaned.has(weapon_id):
+			cleaned.append(weapon_id)
+	return cleaned
+
+func get_weapon_collection(character_id: String) -> Array:
+	return profile["zombie_weapon_collection"] if character_id == "zombie" else profile["bat_weapon_collection"]
+
+func get_equipped_weapon_id(character_id: String) -> String:
+	return String(profile["zombie_equipped_weapon"] if character_id == "zombie" else profile["bat_equipped_weapon"])
+
+func weapon_ids_for_character(character_id: String) -> Array[String]:
+	var result: Array[String] = []
+	for weapon_id in WEAPON_DATA:
+		if String(WEAPON_DATA[weapon_id].character) == character_id:
+			result.append(String(weapon_id))
+	return result
+
+func get_weapon_display_name(weapon_id: String, include_rarity: bool = true) -> String:
+	if weapon_id.is_empty() or not WEAPON_DATA.has(weapon_id):
+		return "Врождённые когти" if selected_character == "zombie" else "Врождённые крылья"
+	var weapon: Dictionary = WEAPON_DATA[weapon_id]
+	if not include_rarity:
+		return String(weapon.name)
+	return "%s · %s" % [String(WEAPON_RARITY_NAMES[weapon.rarity]), String(weapon.name)]
+
+func equip_character_weapon(character_id: String, weapon_id: String) -> void:
+	if character_id != "zombie" and character_id != "bat":
+		return
+	if not weapon_id.is_empty():
+		if not WEAPON_DATA.has(weapon_id) or String(WEAPON_DATA[weapon_id].character) != character_id or not get_weapon_collection(character_id).has(weapon_id):
+			return
+	var equipped_key := "zombie_equipped_weapon" if character_id == "zombie" else "bat_equipped_weapon"
+	profile[equipped_key] = weapon_id
+	save_profile()
+	apply_equipped_weapon_visuals(zombie_visual, "zombie")
+	apply_equipped_weapon_visuals(bat_visual, "bat")
+	show_screen("inventory")
 
 func save_profile() -> void:
 	var file := FileAccess.open("user://forest_profile.json", FileAccess.WRITE)
@@ -2276,7 +2473,9 @@ func enter_arena() -> void:
 	run_projectile_life_bonus = 0.0
 	run_claw_reach_bonus = 0.0
 	zombie_hits_since_burst = 0
+	weapon_hits_since_burst = 0
 	apply_meta_talents_to_run()
+	apply_equipped_weapon_to_run()
 	zombie_regen_clock = 0.0
 	run_meta_xp_earned = 0
 	character_level = 1
@@ -2322,6 +2521,19 @@ func apply_meta_talents_to_run() -> void:
 		if owned.has("keen_hunt"):
 			run_projectile_radius_bonus += 0.08
 
+func apply_equipped_weapon_to_run() -> void:
+	var weapon_id := get_equipped_weapon_id(selected_character)
+	if weapon_id.is_empty() or not WEAPON_DATA.has(weapon_id):
+		return
+	var weapon: Dictionary = WEAPON_DATA[weapon_id]
+	run_attack_rate_multiplier *= float(weapon.get("attack_rate", 1.0))
+	run_claw_reach_bonus += float(weapon.get("reach", 0.0))
+	run_knockback_multiplier *= float(weapon.get("knockback", 1.0))
+	run_echo_bonus += float(weapon.get("echo", 0.0))
+	run_projectile_radius_bonus += float(weapon.get("projectile_radius", 0.0))
+	if selected_character == "zombie" and float(weapon.get("reach", 0.0)) > 0.0:
+		refresh_run_attack_shapes()
+
 func add_title(text: String, size: int) -> void:
 	var label := Label.new()
 	label.text = text
@@ -2359,6 +2571,41 @@ func add_button(text: String, action: Callable, button_parent: Control = null) -
 	else:
 		button_parent.add_child(button)
 	return button
+
+func build_personal_weapon_inventory(character_id: String) -> void:
+	add_label("ОРУЖИЕ · %s" % ("ЗОМБИ" if character_id == "zombie" else "ЛЕТУЧАЯ МЫШЬ"), 15, Color("d5c293"))
+	var weapon_list := VBoxContainer.new()
+	weapon_list.add_theme_constant_override("separation", 6)
+	weapon_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_child(weapon_list)
+	add_weapon_inventory_entry(weapon_list, character_id, "")
+	for weapon_id in get_weapon_collection(character_id):
+		add_weapon_inventory_entry(weapon_list, character_id, String(weapon_id))
+	if get_weapon_collection(character_id).is_empty():
+		add_label("Уникальное оружие выпадает с боссов и сохраняется только у этого героя.", 11, Color("879286"))
+
+func add_weapon_inventory_entry(parent: Control, character_id: String, weapon_id: String) -> void:
+	var equipped := get_equipped_weapon_id(character_id) == weapon_id
+	var button := Button.new()
+	button.custom_minimum_size = Vector2(0, 55)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.focus_mode = Control.FOCUS_NONE
+	if weapon_id.is_empty():
+		var innate_name := "ВРОЖДЁННЫЕ КОГТИ" if character_id == "zombie" else "ВРОЖДЁННЫЕ КРЫЛЬЯ"
+		button.text = ("✓ " if equipped else "") + innate_name + "\nБазовое оружие героя"
+		button.add_theme_color_override("font_color", Color("d5c293"))
+		button.tooltip_text = "Вернуться к врождённому оружию."
+	else:
+		var item: Dictionary = WEAPON_DATA[weapon_id]
+		var rarity := String(item.rarity)
+		button.text = ("✓ " if equipped else "") + get_weapon_display_name(weapon_id) + "\n" + String(item.effect)
+		button.add_theme_color_override("font_color", WEAPON_RARITY_COLORS[rarity])
+		button.tooltip_text = String(item.effect)
+	button.add_theme_font_size_override("font_size", 11)
+	button.add_theme_stylebox_override("normal", button_style(Color("414b35") if equipped else Color("29362f")))
+	button.add_theme_stylebox_override("hover", button_style(Color("4b5943")))
+	button.pressed.connect(equip_character_weapon.bind(character_id, weapon_id))
+	parent.add_child(button)
 
 func button_style(color: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -2667,7 +2914,13 @@ func perform_bat_flap() -> void:
 func launch_small_bat() -> void:
 	var current_dash_serial := dash_serial
 	var direction := -player.global_transform.basis.z.normalized()
-	launch_bat_projectile(direction)
+	var equipped_weapon := get_equipped_weapon_id("bat")
+	var volley_count := int(WEAPON_DATA[equipped_weapon].get("volley", 1)) if not equipped_weapon.is_empty() and WEAPON_DATA.has(equipped_weapon) else 1
+	if volley_count > 1:
+		for angle in [-0.16, 0.0, 0.16]:
+			launch_bat_projectile(direction.rotated(Vector3.UP, float(angle)))
+	else:
+		launch_bat_projectile(direction)
 	var echo_chance := (0.15 if profile["bat_talents"].has("echo_followup") else 0.0) + run_echo_bonus
 	if echo_chance <= 0.0 or round_rng.randf() >= minf(0.45, echo_chance):
 		return
@@ -2705,11 +2958,18 @@ func find_bat_followup_target() -> Node3D:
 func launch_bat_projectile(direction: Vector3) -> void:
 	var projectile := Node3D.new()
 	projectile.name = "SmallBatProjectile"
-	var fur := material(Color("252234"), 0.85)
+	var equipped_weapon := get_equipped_weapon_id("bat")
+	var projectile_color := Color("252234")
+	if not equipped_weapon.is_empty() and WEAPON_DATA.has(equipped_weapon):
+		match String(WEAPON_DATA[equipped_weapon].rarity):
+			"rare": projectile_color = Color("54496e")
+			"legendary": projectile_color = Color("601f37")
+	var fur := material(projectile_color, 0.78)
 	add_ball(projectile, Vector3.ZERO, Vector3(0.22, 0.16, 0.22), fur)
 	add_ball(projectile, Vector3(0, 0.12, -0.12), Vector3(0.14, 0.12, 0.13), fur)
-	make_bat_wing(projectile, true, material(Color("51415b"), 0.9)).scale = Vector3.ONE * 0.32
-	make_bat_wing(projectile, false, material(Color("51415b"), 0.9)).scale = Vector3.ONE * 0.32
+	var projectile_wing_color := projectile_color.lightened(0.18)
+	make_bat_wing(projectile, true, material(projectile_wing_color, 0.82)).scale = Vector3.ONE * 0.32
+	make_bat_wing(projectile, false, material(projectile_wing_color, 0.82)).scale = Vector3.ONE * 0.32
 	var hitbox := Area3D.new()
 	hitbox.name = "ProjectileHitbox"
 	hitbox.collision_layer = 0
@@ -2828,6 +3088,11 @@ func hit_enemy(target: Node, claw: Area3D, serial: int) -> void:
 		if zombie_hits_since_burst >= hits_per_burst:
 			zombie_hits_since_burst = 0
 			trigger_rot_burst(target as Node3D, burst_rank)
+	if selected_character == "zombie" and get_equipped_weapon_id("zombie") == "zombie_grave_talons":
+		weapon_hits_since_burst += 1
+		if weapon_hits_since_burst >= 4:
+			weapon_hits_since_burst = 0
+			trigger_rot_burst(target as Node3D, 1)
 
 func trigger_rot_burst(origin: Node3D, rank: int) -> void:
 	if not is_instance_valid(origin):
@@ -4485,6 +4750,7 @@ func damage_enemy(target: Node, amount: int) -> void:
 		if boss_health <= 0:
 			award_meta_experience(selected_character, 100)
 			spawn_experience_orb(target.global_position, 30, "main_boss")
+			try_drop_boss_weapon(target)
 			finish_run(true)
 		return
 	var hp := int(target.get_meta("health", 2)) - amount
@@ -4500,6 +4766,8 @@ func damage_enemy(target: Node, amount: int) -> void:
 			return
 		if not bool(target.get_meta("debug_spawn", false)):
 			round_kills += 1
+		if bool(target.get_meta("is_miniboss", false)) and not bool(target.get_meta("debug_spawn", false)):
+			try_drop_boss_weapon(target)
 		award_meta_experience(selected_character, 10)
 		var orb_tier := String(target.get_meta("experience_tier", experience_tier_for_enemy(target)))
 		var orb_value := int(target.get_meta("experience_value", experience_for_tier(orb_tier)))
@@ -5190,6 +5458,57 @@ func finish_run(won: bool) -> void:
 		if screen == "victory": show_screen("menu")
 	else:
 		show_screen("defeat")
+
+func try_drop_boss_weapon(source: Node) -> void:
+	if not is_instance_valid(source):
+		return
+	var base_chance := 0.0
+	if source.is_in_group("main_boss"):
+		base_chance = 0.45 + float(difficulty_rank()) * 0.05
+	elif source.is_in_group("super_boss"):
+		base_chance = 0.22 + float(difficulty_rank()) * 0.03
+	elif source.is_in_group("mini_boss"):
+		base_chance = 0.12 + float(difficulty_rank()) * 0.02
+	else:
+		return
+	var drop_chance := minf(0.60, base_chance)
+	if round_rng.randf() >= drop_chance:
+		show_achievement_popup("ОРУЖИЕ НЕ ВЫПАЛО", "Шанс добычи был %d%%. Побеждай боссов снова." % roundi(drop_chance * 100.0))
+		return
+	var collection := get_weapon_collection(selected_character)
+	var available: Array[String] = []
+	for weapon_id in weapon_ids_for_character(selected_character):
+		if not collection.has(weapon_id):
+			available.append(weapon_id)
+	if available.is_empty():
+		award_meta_experience(selected_character, 40)
+		show_achievement_popup("ДУБЛИКАТ РАЗОБРАН", "Все оружия героя уже собраны. Получено 40 мета-опыта.")
+		return
+	var difficulty_step := float(difficulty_rank())
+	var legendary_chance := 0.05 + difficulty_step * 0.02
+	var rare_chance := 0.25 + difficulty_step * 0.02
+	var rarity_roll := round_rng.randf()
+	var wanted_rarity := "legendary" if rarity_roll < legendary_chance else ("rare" if rarity_roll < legendary_chance + rare_chance else "common")
+	var matching: Array[String] = []
+	for weapon_id in available:
+		if String(WEAPON_DATA[weapon_id].rarity) == wanted_rarity:
+			matching.append(weapon_id)
+	if matching.is_empty():
+		matching = available
+	var weapon_id := matching[round_rng.randi_range(0, matching.size() - 1)]
+	collection.append(weapon_id)
+	var collection_key := "zombie_weapon_collection" if selected_character == "zombie" else "bat_weapon_collection"
+	profile[collection_key] = collection
+	var equipped_key := "zombie_equipped_weapon" if selected_character == "zombie" else "bat_equipped_weapon"
+	if String(profile[equipped_key]).is_empty():
+		profile[equipped_key] = weapon_id
+		apply_equipped_weapon_visuals(zombie_visual, "zombie")
+		apply_equipped_weapon_visuals(bat_visual, "bat")
+	save_profile()
+	var weapon: Dictionary = WEAPON_DATA[weapon_id]
+	var rarity_name := String(WEAPON_RARITY_NAMES[weapon.rarity])
+	var equipped_text := "Оружие сразу экипировано." if String(profile[equipped_key]) == weapon_id else "Оно ждёт в инвентаре героя."
+	show_achievement_popup("ОРУЖИЕ · " + rarity_name, "%s\n%s\n%s" % [String(weapon.name), String(weapon.effect), equipped_text])
 
 func make_blood_effect_assets() -> void:
 	var image := Image.create(9, 9, false, Image.FORMAT_RGBA8)
