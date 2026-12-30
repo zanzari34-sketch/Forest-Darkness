@@ -26,6 +26,10 @@ const DOG_MODEL_VARIANT := 3
 const PITCHFORK_ATTACK_VARIANT := 1
 const DOG_CHASE_SPEED := 6.2
 const DOG_BITE_RANGE := 1.55
+const MAX_ACTIVE_ENEMIES := 64
+const MAX_WAVE_ENEMIES_PER_BATCH := 2
+const MAX_BLOOD_SPRAYS := 96
+const EXPERIENCE_ORB_MERGE_DISTANCE := 3.5
 const DIFFICULTY_IDS := ["normal", "hard", "impossible", "torment"]
 const DIFFICULTY_NAMES := {"normal": "ОБЫЧНАЯ", "hard": "СЛОЖНАЯ", "impossible": "НЕВОЗМОЖНАЯ", "torment": "ИСТЯЗАНИЕ"}
 
@@ -76,6 +80,7 @@ var run_life_on_kill := 0
 var healing_window := 0.0
 var healing_used := 0
 var combat_numbers_active := 0
+var combat_number_labels: Array[Dictionary] = []
 var run_curses := 0
 var pending_swarm_loot: Array = []
 var checkpoint_loot_count := 0
@@ -107,6 +112,11 @@ var camera: Camera3D
 var forest_root: Node3D
 var desert_root: Node3D
 var environment: Environment
+var shared_sphere_mesh: SphereMesh
+var shared_box_mesh: BoxMesh
+var shared_capsule_meshes: Dictionary = {}
+var shared_material_cache: Dictionary = {}
+var explosion_pulse_material: StandardMaterial3D
 var sky_material: ProceduralSkyMaterial
 var zombie_visual: Node3D
 var bat_visual: Node3D
@@ -233,6 +243,7 @@ var orbiting_camera := false
 var camera_distance := 12.8
 var blood_texture: Texture2D
 var blood_sprays: Array[Dictionary] = []
+var enemy_hit_feedback_targets: Array[WeakRef] = []
 var fire_trails: Array[Area3D] = []
 var red_flash_timer := 0.0
 var red_flash_material: StandardMaterial3D
@@ -250,6 +261,7 @@ func _ready() -> void:
 	show_screen("menu")
 
 func _process(delta: float) -> void:
+	update_combat_numbers(delta)
 	if achievement_popup_timer <= 0.0 or not is_instance_valid(achievement_popup): return
 	achievement_popup_timer -= delta
 	if achievement_popup_timer <= 0.0:
@@ -987,9 +999,13 @@ func make_claw_area(parent: Node3D, node_name: String, claw_mat: Material, tip_m
 
 func add_capsule(parent: Node3D, at: Vector3, radius: float, height: float, mat: Material) -> MeshInstance3D:
 	var item := MeshInstance3D.new()
-	var mesh := CapsuleMesh.new()
-	mesh.radius = radius
-	mesh.height = height
+	var mesh_key := str(radius, ":", height)
+	var mesh := shared_capsule_meshes.get(mesh_key) as CapsuleMesh
+	if mesh == null:
+		mesh = CapsuleMesh.new()
+		mesh.radius = radius
+		mesh.height = height
+		shared_capsule_meshes[mesh_key] = mesh
 	item.mesh = mesh
 	item.position = at
 	item.material_override = mat
@@ -998,21 +1014,27 @@ func add_capsule(parent: Node3D, at: Vector3, radius: float, height: float, mat:
 
 func add_ball(parent: Node3D, at: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
 	var item := MeshInstance3D.new()
-	var mesh := SphereMesh.new()
-	mesh.radius = 0.5
-	mesh.height = 1.0
-	item.mesh = mesh
+	item.mesh = get_shared_sphere_mesh()
 	item.scale = size * 2.0
 	item.position = at
 	item.material_override = mat
 	parent.add_child(item)
 	return item
 
+func get_shared_sphere_mesh() -> SphereMesh:
+	if shared_sphere_mesh == null:
+		shared_sphere_mesh = SphereMesh.new()
+		shared_sphere_mesh.radius = 0.5
+		shared_sphere_mesh.height = 1.0
+	return shared_sphere_mesh
+
 func add_box(parent: Node3D, at: Vector3, size: Vector3, mat: Material, rot := Vector3.ZERO) -> MeshInstance3D:
 	var item := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	item.mesh = mesh
+	if shared_box_mesh == null:
+		shared_box_mesh = BoxMesh.new()
+		shared_box_mesh.size = Vector3.ONE
+	item.mesh = shared_box_mesh
+	item.scale = size
 	item.position = at
 	item.rotation = rot
 	item.material_override = mat
@@ -1026,6 +1048,14 @@ func material(color: Color, rough := 0.85, unshaded := false) -> StandardMateria
 	if unshaded:
 		result.emission_enabled = true
 		result.emission = color
+	return result
+
+func shared_material(color: Color, rough := 0.85, unshaded := false) -> StandardMaterial3D:
+	var key := str(color.to_rgba32(), ":", rough, ":", unshaded)
+	if shared_material_cache.has(key):
+		return shared_material_cache[key] as StandardMaterial3D
+	var result := material(color, rough, unshaded)
+	shared_material_cache[key] = result
 	return result
 
 func make_interface() -> void:
@@ -2727,6 +2757,7 @@ func _physics_process(delta: float) -> void:
 	if profile_save_pending:
 		profile_save_clock += delta
 		if profile_save_clock >= 2.0: save_profile()
+	update_enemy_hit_feedback(delta)
 	update_blood_sprays(delta)
 	update_fire_trails(delta)
 	if screen != "game":
@@ -2797,13 +2828,14 @@ func _physics_process(delta: float) -> void:
 func find_enemy_nearby() -> Node3D:
 	var nearest: Node3D
 	var attack_range := 11.5 if selected_character == "bat" else AUTO_ATTACK_RANGE
-	var nearest_distance := attack_range + 0.001
+	var nearest_distance_squared := (attack_range + 0.001) * (attack_range + 0.001)
+	var player_position: Vector3 = player.global_position
 	for candidate in get_tree().get_nodes_in_group("enemies"):
 		if not (candidate is Node3D) or not is_instance_valid(candidate):
 			continue
-		var distance := player.global_position.distance_to(candidate.global_position)
-		if distance < nearest_distance:
-			nearest_distance = distance
+		var distance_squared := player_position.distance_squared_to(candidate.global_position)
+		if distance_squared < nearest_distance_squared:
+			nearest_distance_squared = distance_squared
 			nearest = candidate
 	return nearest
 
@@ -3058,16 +3090,17 @@ func launch_small_bat() -> void:
 
 func find_bat_followup_target() -> Node3D:
 	var nearest: Node3D
-	var nearest_distance := INF
+	var nearest_distance_squared := INF
+	var player_position: Vector3 = player.global_position
 	for candidate in get_tree().get_nodes_in_group("enemies"):
 		if not (candidate is Node3D) or not is_instance_valid(candidate) or candidate.is_queued_for_deletion():
 			continue
-		var distance: float = player.global_position.distance_to(candidate.global_position)
-		if distance > 23.0:
+		var distance_squared := player_position.distance_squared_to(candidate.global_position)
+		if distance_squared > 23.0 * 23.0:
 			continue
-		if distance < nearest_distance:
+		if distance_squared < nearest_distance_squared:
 			nearest = candidate
-			nearest_distance = distance
+			nearest_distance_squared = distance_squared
 	return nearest
 
 func launch_bat_projectile(direction: Vector3) -> void:
@@ -3079,12 +3112,13 @@ func launch_bat_projectile(direction: Vector3) -> void:
 		match String(WEAPON_DATA[equipped_weapon].rarity):
 			"rare": projectile_color = Color("54496e")
 			"legendary": projectile_color = Color("601f37")
-	var fur := material(projectile_color, 0.78)
+	var fur := shared_material(projectile_color, 0.78)
 	add_ball(projectile, Vector3.ZERO, Vector3(0.22, 0.16, 0.22), fur)
 	add_ball(projectile, Vector3(0, 0.12, -0.12), Vector3(0.14, 0.12, 0.13), fur)
 	var projectile_wing_color := projectile_color.lightened(0.18)
-	make_bat_wing(projectile, true, material(projectile_wing_color, 0.82)).scale = Vector3.ONE * 0.32
-	make_bat_wing(projectile, false, material(projectile_wing_color, 0.82)).scale = Vector3.ONE * 0.32
+	var projectile_wing_material := shared_material(projectile_wing_color, 0.82)
+	make_bat_wing(projectile, true, projectile_wing_material).scale = Vector3.ONE * 0.32
+	make_bat_wing(projectile, false, projectile_wing_material).scale = Vector3.ONE * 0.32
 	var hitbox := Area3D.new()
 	hitbox.name = "ProjectileHitbox"
 	hitbox.collision_layer = 0
@@ -3097,12 +3131,18 @@ func launch_bat_projectile(direction: Vector3) -> void:
 	shape_node.shape = shape
 	hitbox.add_child(shape_node)
 	projectile.add_child(hitbox)
+	var collision_query := PhysicsShapeQueryParameters3D.new()
+	collision_query.shape = shape
+	collision_query.collision_mask = hitbox.collision_mask
+	collision_query.collide_with_bodies = true
+	collision_query.collide_with_areas = true
+	collision_query.exclude = [player.get_rid()]
 	add_child(projectile)
 	projectile.global_position = player.global_position + Vector3(0, 0.88, 0) + direction * 0.9
 	projectile.look_at(projectile.global_position + direction, Vector3.UP)
 	hitbox.body_entered.connect(_on_projectile_body_entered.bind(projectile))
 	hitbox.area_entered.connect(_on_projectile_area_entered.bind(projectile))
-	bat_projectiles.append({"node": projectile, "direction": direction, "life": 1.45 * (1.0 + run_projectile_life_bonus), "hits": []})
+	bat_projectiles.append({"node": projectile, "direction": direction, "life": 1.45 * (1.0 + run_projectile_life_bonus), "hits": [], "collision_query": collision_query})
 
 func update_bat_projectiles(delta: float) -> void:
 	for i in range(bat_projectiles.size() - 1, -1, -1):
@@ -3113,7 +3153,7 @@ func update_bat_projectiles(delta: float) -> void:
 			continue
 		var previous_position := projectile.global_position
 		projectile.global_position += shot.direction * 16.0 * delta
-		poll_bat_projectile_collisions(projectile, previous_position)
+		poll_bat_projectile_collisions(projectile, previous_position, shot.collision_query)
 		shot.life -= delta
 		if shot.life <= 0.0:
 			projectile.queue_free()
@@ -3121,29 +3161,20 @@ func update_bat_projectiles(delta: float) -> void:
 		else:
 			bat_projectiles[i] = shot
 
-func poll_bat_projectile_collisions(projectile: Node3D, previous_position: Vector3) -> void:
-	var hitbox := projectile.get_node_or_null("ProjectileHitbox") as Area3D
-	if hitbox == null:
-		return
-	var shape_node := hitbox.get_node_or_null("CollisionShape3D") as CollisionShape3D
-	if shape_node == null or shape_node.shape == null:
+func poll_bat_projectile_collisions(projectile: Node3D, previous_position: Vector3, query: PhysicsShapeQueryParameters3D) -> void:
+	if query == null or query.shape == null:
 		return
 	# Sample the same sphere along this frame's travel segment so the fast shot
 	# cannot tunnel through the low dog collider between physics updates.
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = shape_node.shape
-	query.collision_mask = hitbox.collision_mask
-	query.collide_with_bodies = true
-	query.collide_with_areas = true
-	query.exclude = [player.get_rid()]
 	var current_position := projectile.global_position
 	var travel_distance := previous_position.distance_to(current_position)
 	var sample_count := maxi(1, ceili(travel_distance / 0.30))
+	var space_state := get_world_3d().direct_space_state
 	for sample_index in range(sample_count + 1):
 		var progress := float(sample_index) / float(sample_count)
 		var sample_position := previous_position.lerp(current_position, progress)
 		query.transform = Transform3D(Basis.IDENTITY, sample_position)
-		for hit in get_world_3d().direct_space_state.intersect_shape(query, 24):
+		for hit in space_state.intersect_shape(query, 24):
 			var collider = hit.get("collider")
 			if collider is Node and collider.is_in_group("enemies"):
 				projectile_hit(collider, projectile)
@@ -3236,7 +3267,7 @@ func trigger_rot_burst(origin: Node3D, rank: int) -> void:
 			continue
 		var offset: Vector3 = enemy.global_position - origin.global_position
 		offset.y = 0.0
-		if offset.length() <= radius:
+		if offset.length_squared() <= radius * radius:
 			damage_enemy(enemy, Balance.BASE_HIT, "area", false)
 
 func update_hud() -> void:
@@ -3321,14 +3352,26 @@ func update_waves(delta: float) -> void:
 			spawn_boss()
 			return
 	round_spawn_clock -= delta
-	while round_spawn_clock <= 0.0:
-		var base_interval := 2.5 if current_round == 1 else (2.1 if current_round == 2 else 1.7)
-		var pressure := 1.0 + float(run_enemies_killed) * 0.025
-		var swarm_pressure := 1.0 + float(swarm_tier()) * 0.12
-		var interval := base_interval / (enemy_count_multiplier() * pressure * swarm_pressure)
-		var batch := 1 + int(floor(float(run_enemies_killed) / 40.0)) + int(floor(float(swarm_tier()) / 4.0))
-		for i in range(batch): spawn_wave_enemy()
-		round_spawn_clock += maxf(0.18, interval) * round_rng.randf_range(0.85, 1.15)
+	if round_spawn_clock > 0.0:
+		return
+	var active_enemies := get_tree().get_nodes_in_group("enemies").size()
+	if active_enemies >= MAX_ACTIVE_ENEMIES:
+		# Drop accumulated spawn debt while the arena is full; don't burst-spawn
+		# a backlog after a hitch or a long stretch at the enemy cap.
+		round_spawn_clock = 0.2
+		return
+	var base_interval := 2.5 if current_round == 1 else (2.1 if current_round == 2 else 1.7)
+	var pressure := 1.0 + float(run_enemies_killed) * 0.025
+	var swarm_pressure := 1.0 + float(swarm_tier()) * 0.12
+	var interval := base_interval / (enemy_count_multiplier() * pressure * swarm_pressure)
+	var desired_batch := 1 + int(floor(float(run_enemies_killed) / 40.0)) + int(floor(float(swarm_tier()) / 4.0))
+	var available_slots := MAX_ACTIVE_ENEMIES - active_enemies
+	var batch := mini(available_slots, mini(MAX_WAVE_ENEMIES_PER_BATCH, desired_batch))
+	for i in range(batch):
+		spawn_wave_enemy()
+	# One bounded batch per physics tick. Reset the timer instead of carrying
+	# negative time forward, which prevents catch-up bursts after a slow frame.
+	round_spawn_clock = maxf(0.3, interval) * round_rng.randf_range(0.85, 1.15)
 
 func spawn_edge_position(min_distance: float) -> Vector3:
 	var player_dir := Vector2(player.global_position.x, player.global_position.z)
@@ -3468,12 +3511,17 @@ func spawn_desert_mob(is_snake: bool, is_debug_spawn: bool = false) -> void:
 	if is_snake:
 		var snake_parts := make_desert_snake_model(enemy, rare_traits, is_super_rare)
 		enemy.set_meta("snake_segments", snake_parts.segments)
+		enemy.set_meta("snake_rest_positions", snake_parts.rest_positions)
+		enemy.set_meta("snake_sway_phases", snake_parts.sway_phases)
 		enemy.set_meta("snake_head", snake_parts.head)
+		enemy.set_meta("snake_head_rest_position", snake_parts.head_rest_position)
 	else:
 		var scorpion_parts := make_desert_scorpion_model(enemy, rare_traits, is_super_rare)
 		enemy.set_meta("scorpion_legs", scorpion_parts.legs)
 		enemy.set_meta("scorpion_claws", scorpion_parts.claws)
 		enemy.set_meta("sand_aura_visual", scorpion_parts.sand_aura)
+		if is_instance_valid(scorpion_parts.sand_aura):
+			enemy.set_meta("sand_aura_parts", scorpion_parts.sand_aura.get_children())
 	if not rare_traits.is_empty():
 		var ability_names := {
 			"sand_aura": "ПЕСЧАНЫЙ ВИХРЬ",
@@ -3524,10 +3572,10 @@ func spawn_desert_mob(is_snake: bool, is_debug_spawn: bool = false) -> void:
 	add_child(enemy)
 
 func make_desert_scorpion_model(parent: Node3D, rare_traits: Array[String], is_super_rare: bool) -> Dictionary:
-	var shell := material(Color("6c3e2e") if not is_super_rare else Color("392c3f"), 0.48)
-	var shell_light := material(Color("b06c39") if not is_super_rare else Color("743c66"), 0.42)
-	var dark := material(Color("33241f"), 0.58)
-	var eye_mat := material(Color("ffb23e"), 0.25, true)
+	var shell := shared_material(Color("6c3e2e") if not is_super_rare else Color("392c3f"), 0.48)
+	var shell_light := shared_material(Color("b06c39") if not is_super_rare else Color("743c66"), 0.42)
+	var dark := shared_material(Color("33241f"), 0.58)
+	var eye_mat := shared_material(Color("ffb23e"), 0.25, true)
 	add_ball(parent, Vector3(0, 0.54, 0.05), Vector3(0.48, 0.34, 0.63), shell)
 	add_ball(parent, Vector3(0, 0.56, -0.50), Vector3(0.35, 0.26, 0.33), shell_light)
 	var legs: Array[Node3D] = []
@@ -3648,23 +3696,25 @@ func make_sandstorm_ribbon(ribbon_material: StandardMaterial3D, phase: float) ->
 	return ribbon
 
 func make_desert_snake_model(parent: Node3D, rare_traits: Array[String], is_super_rare: bool) -> Dictionary:
-	var body_mat := material(Color("d95d62") if not is_super_rare else Color("8a4c79"), 0.55)
-	var body_light := material(Color("f17b77") if not is_super_rare else Color("b66c9a"), 0.5)
-	var belly_mat := material(Color("f2bfa0") if not is_super_rare else Color("e0a4bc"), 0.78)
-	var snout_mat := material(Color("ed7775") if not is_super_rare else Color("bd6d99"), 0.58)
-	var eye_white := material(Color("fff4e8"), 0.28, true)
-	var pupil_mat := material(Color("20202c"), 0.2, true)
-	var glint_mat := material(Color("ffffff"), 0.15, true)
-	var tongue_mat := material(Color("ff6174"), 0.4, true)
+	var body_mat := shared_material(Color("d95d62") if not is_super_rare else Color("8a4c79"), 0.55)
+	var body_light := shared_material(Color("f17b77") if not is_super_rare else Color("b66c9a"), 0.5)
+	var belly_mat := shared_material(Color("f2bfa0") if not is_super_rare else Color("e0a4bc"), 0.78)
+	var snout_mat := shared_material(Color("ed7775") if not is_super_rare else Color("bd6d99"), 0.58)
+	var eye_white := shared_material(Color("fff4e8"), 0.28, true)
+	var pupil_mat := shared_material(Color("20202c"), 0.2, true)
+	var glint_mat := shared_material(Color("ffffff"), 0.15, true)
+	var tongue_mat := shared_material(Color("ff6174"), 0.4, true)
 	var segments: Array[MeshInstance3D] = []
+	var rest_positions: Array[Vector3] = []
+	var sway_phases: Array[float] = []
 	for i in range(10):
 		var angle := TAU * float(i) / 10.0
 		var coil_position := Vector3(cos(angle) * 0.58, 0.25, sin(angle) * 0.58 + 0.18)
 		var coil_size := Vector3(0.24, 0.22, 0.24)
 		var segment := add_ball(parent, coil_position, coil_size, body_mat if i % 2 == 0 else body_light)
-		segment.set_meta("rest_position", coil_position)
-		segment.set_meta("sway_phase", float(i) * 0.48)
 		segments.append(segment)
+		rest_positions.append(coil_position)
+		sway_phases.append(float(i) * 0.48)
 	var neck_positions: Array[Vector3] = [
 		Vector3(0.00, 0.39, -0.38),
 		Vector3(0.04, 0.61, -0.48),
@@ -3675,9 +3725,9 @@ func make_desert_snake_model(parent: Node3D, rare_traits: Array[String], is_supe
 	for i in range(neck_positions.size()):
 		var neck_position := neck_positions[i]
 		var neck_segment := add_ball(parent, neck_position, Vector3(0.23, 0.22, 0.23), body_light if i % 2 == 0 else body_mat)
-		neck_segment.set_meta("rest_position", neck_position)
-		neck_segment.set_meta("sway_phase", float(i) * 0.38 + 0.7)
 		segments.append(neck_segment)
+		rest_positions.append(neck_position)
+		sway_phases.append(float(i) * 0.38 + 0.7)
 		add_ball(parent, neck_position + Vector3(0, -0.04, -0.16), Vector3(0.13, 0.09, 0.055), belly_mat)
 	var head := Node3D.new()
 	head.position = Vector3(0.02, 1.47, -0.88)
@@ -3700,7 +3750,7 @@ func make_desert_snake_model(parent: Node3D, rare_traits: Array[String], is_supe
 	tongue_left.rotation = Vector3(-PI * 0.5, 0, -0.55)
 	var tongue_right := add_capsule(tongue, Vector3(0.05, 0, -0.32), 0.018, 0.15, tongue_mat)
 	tongue_right.rotation = Vector3(-PI * 0.5, 0, 0.55)
-	return {"segments": segments, "head": head}
+	return {"segments": segments, "rest_positions": rest_positions, "sway_phases": sway_phases, "head": head, "head_rest_position": head.position}
 
 func spawn_dog(is_debug_spawn: bool = false) -> void:
 	var dog := CharacterBody3D.new()
@@ -3742,15 +3792,15 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 	# 2) compact field worker with vest. Variant 2 is selected for clear limbs/weapon.
 	var shirt_colors := [Color("806246"), Color("514956"), Color("7a6342")]
 	var trouser_colors := [Color("3b3028"), Color("292b36"), Color("39332c")]
-	var shirt := material(Color("261a2c") if is_demon else shirt_colors[variant])
-	var pants := material(Color("19151f") if is_demon else trouser_colors[variant])
-	var vest := material(Color("351d32") if is_demon else Color("35443a"))
-	var skin := material(Color("493747") if is_demon else Color("bb865e"))
-	var straw := material(Color("39202c") if is_demon else Color("c7a350"))
-	var straw_shadow := material(Color("170f1c") if is_demon else Color("8a6b36"))
-	var boot := material(Color("17131a") if is_demon else Color("302721"))
-	var shaft := material(Color("3b2633") if is_demon else Color("68452b"))
-	var iron := material(Color("8c4052") if is_demon else Color("aaa999"), 0.42)
+	var shirt := shared_material(Color("261a2c") if is_demon else shirt_colors[variant])
+	var pants := shared_material(Color("19151f") if is_demon else trouser_colors[variant])
+	var vest := shared_material(Color("351d32") if is_demon else Color("35443a"))
+	var skin := shared_material(Color("493747") if is_demon else Color("bb865e"))
+	var straw := shared_material(Color("39202c") if is_demon else Color("c7a350"))
+	var straw_shadow := shared_material(Color("170f1c") if is_demon else Color("8a6b36"))
+	var boot := shared_material(Color("17131a") if is_demon else Color("302721"))
+	var shaft := shared_material(Color("3b2633") if is_demon else Color("68452b"))
+	var iron := shared_material(Color("8c4052") if is_demon else Color("aaa999"), 0.42)
 	# Short proportions: boots, tapered trousers, compact shirt, neck and head.
 	add_capsule(parent, Vector3(-0.13, 0.27, 0), 0.105, 0.46, pants)
 	add_capsule(parent, Vector3(0.13, 0.27, 0), 0.105, 0.46, pants)
@@ -3761,16 +3811,16 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 	add_box(parent, Vector3(0, 0.58, -0.29), Vector3(0.39, 0.075, 0.07), straw_shadow)
 	add_capsule(parent, Vector3(0, 1.22, 0.015), 0.09, 0.22, skin)
 	add_ball(parent, Vector3(0, 1.39, -0.015), Vector3(0.25, 0.26, 0.23), skin)
-	add_ball(parent, Vector3(0, 1.48, -0.20), Vector3(0.18, 0.07, 0.06), material(Color("453328")))
-	add_ball(parent, Vector3(-0.10, 1.42, -0.221), Vector3(0.035, 0.035, 0.025), material(Color("211c19")))
-	add_ball(parent, Vector3(0.10, 1.42, -0.221), Vector3(0.035, 0.035, 0.025), material(Color("211c19")))
+	add_ball(parent, Vector3(0, 1.48, -0.20), Vector3(0.18, 0.07, 0.06), shared_material(Color("453328")))
+	add_ball(parent, Vector3(-0.10, 1.42, -0.221), Vector3(0.035, 0.035, 0.025), shared_material(Color("211c19")))
+	add_ball(parent, Vector3(0.10, 1.42, -0.221), Vector3(0.035, 0.035, 0.025), shared_material(Color("211c19")))
 	if is_demon:
-		var horn_mat := material(Color("9c314d"), 0.45, true)
+		var horn_mat := shared_material(Color("9c314d"), 0.45, true)
 		var left_horn := add_capsule(parent, Vector3(-0.36, 1.68, 0.02), 0.045, 0.30, horn_mat)
 		left_horn.rotation.z = deg_to_rad(28.0)
 		var right_horn := add_capsule(parent, Vector3(0.36, 1.68, 0.02), 0.045, 0.30, horn_mat)
 		right_horn.rotation.z = deg_to_rad(-28.0)
-		var eye_glow := material(Color("ff3b64"), 0.25, true)
+		var eye_glow := shared_material(Color("ff3b64"), 0.25, true)
 		add_ball(parent, Vector3(-0.095, 1.42, -0.245), Vector3(0.045, 0.045, 0.025), eye_glow)
 		add_ball(parent, Vector3(0.095, 1.42, -0.245), Vector3(0.045, 0.045, 0.025), eye_glow)
 	if not rare_traits.is_empty():
@@ -3907,16 +3957,16 @@ func make_dog_variant(parent: Node3D, variant: int) -> void:
 	var shadow_colors := [Color("63452f"), Color("1e2025"), Color("4b4e4d"), Color("402b29"), Color("8b795f")]
 	var belly_colors := [Color("d0a774"), Color("686970"), Color("c9c7bc"), Color("b28a68"), Color("e4d4b4")]
 	var body_shapes := [Vector3(0.38, 0.27, 0.53), Vector3(0.31, 0.22, 0.62), Vector3(0.36, 0.25, 0.56), Vector3(0.34, 0.24, 0.58), Vector3(0.31, 0.23, 0.50)]
-	var coat := material(coat_colors[selected_variant], 0.94)
-	var coat_shadow := material(shadow_colors[selected_variant], 0.98)
-	var belly := material(belly_colors[selected_variant], 0.92)
-	var paw_mat := material(Color("382b27"), 0.98)
-	var nose_mat := material(Color("201d20"), 0.40)
-	var eye_mat := material(Color("d6a64c"), 0.32, true)
-	var pupil_mat := material(Color("181719"), 0.25)
-	var tooth_mat := material(Color("e2d7bd"), 0.65)
-	var collar_mat := material(Color("425d55"), 0.68)
-	var tag_mat := material(Color("c69a50"), 0.35, true)
+	var coat := shared_material(coat_colors[selected_variant], 0.94)
+	var coat_shadow := shared_material(shadow_colors[selected_variant], 0.98)
+	var belly := shared_material(belly_colors[selected_variant], 0.92)
+	var paw_mat := shared_material(Color("382b27"), 0.98)
+	var nose_mat := shared_material(Color("201d20"), 0.40)
+	var eye_mat := shared_material(Color("d6a64c"), 0.32, true)
+	var pupil_mat := shared_material(Color("181719"), 0.25)
+	var tooth_mat := shared_material(Color("e2d7bd"), 0.65)
+	var collar_mat := shared_material(Color("425d55"), 0.68)
+	var tag_mat := shared_material(Color("c69a50"), 0.35, true)
 	var dog_visual := Node3D.new()
 	dog_visual.name = "DogModel"
 	parent.add_child(dog_visual)
@@ -3951,7 +4001,7 @@ func make_dog_variant(parent: Node3D, variant: int) -> void:
 	add_ball(head, Vector3(-0.17, -0.07, -0.10), Vector3(0.12, 0.13, 0.17), coat_shadow)
 	add_ball(head, Vector3(0.17, -0.07, -0.10), Vector3(0.12, 0.13, 0.17), coat_shadow)
 	add_ball(head, Vector3(0, -0.08, -0.27), Vector3(0.18, 0.13, 0.25), belly)
-	add_ball(head, Vector3(0, -0.17, -0.36), Vector3(0.13, 0.045, 0.14), material(Color("321a1d"), 0.9))
+	add_ball(head, Vector3(0, -0.17, -0.36), Vector3(0.13, 0.045, 0.14), shared_material(Color("321a1d"), 0.9))
 	add_ball(head, Vector3(0, -0.035, -0.48), Vector3(0.085, 0.07, 0.075), nose_mat)
 	for side in [-1.0, 1.0]:
 		add_ball(head, Vector3(side * 0.17, 0.065, -0.205), Vector3(0.062, 0.060, 0.045), eye_mat)
@@ -3983,7 +4033,7 @@ func make_dog_variant(parent: Node3D, variant: int) -> void:
 	jaw.position = Vector3(0, -0.105, -0.24)
 	head.add_child(jaw)
 	add_ball(jaw, Vector3(0, -0.045, -0.105), Vector3(0.155, 0.065, 0.19), coat_shadow)
-	add_ball(jaw, Vector3(0, 0.006, -0.13), Vector3(0.060, 0.018, 0.095), material(Color("a64d58"), 0.82))
+	add_ball(jaw, Vector3(0, 0.006, -0.13), Vector3(0.060, 0.018, 0.095), shared_material(Color("a64d58"), 0.82))
 	for side in [-1.0, 1.0]:
 		add_ball(jaw, Vector3(side * 0.09, 0.005, -0.18), Vector3(0.025, 0.035, 0.025), tooth_mat)
 		add_ball(head, Vector3(side * 0.09, -0.14, -0.43), Vector3(0.022, 0.035, 0.025), tooth_mat)
@@ -4034,11 +4084,11 @@ func make_slingshot(parent: Node3D) -> Node3D:
 	sling.position = Vector3(0.42, 0.62, -0.31)
 	sling.rotation.z = deg_to_rad(-10.0)
 	parent.add_child(sling)
-	var wood := material(Color("805631"), 0.78)
-	var wood_light := material(Color("a87945"), 0.72)
-	var dark_wood := material(Color("493021"), 0.92)
-	var leather := material(Color("5a3029"), 0.88)
-	var elastic := material(Color("341b20"), 0.66)
+	var wood := shared_material(Color("805631"), 0.78)
+	var wood_light := shared_material(Color("a87945"), 0.72)
+	var dark_wood := shared_material(Color("493021"), 0.92)
+	var leather := shared_material(Color("5a3029"), 0.88)
+	var elastic := shared_material(Color("341b20"), 0.66)
 	# A long leather wrapped handle and two bent, visibly separated wooden forks.
 	var grip := add_capsule(sling, Vector3(0, 0.08, 0), 0.064, 0.52, wood)
 	grip.rotation.z = deg_to_rad(-3.0)
@@ -4072,7 +4122,7 @@ func make_slingshot(parent: Node3D) -> Node3D:
 	pouch.position = Vector3(0, 0.70, 0.025)
 	sling.add_child(pouch)
 	add_box(pouch, Vector3.ZERO, Vector3(0.14, 0.085, 0.075), leather)
-	var loaded_stone := add_ball(pouch, Vector3(0, 0.012, -0.015), Vector3(0.085, 0.07, 0.055), material(Color("5c625e"), 0.94))
+	var loaded_stone := add_ball(pouch, Vector3(0, 0.012, -0.015), Vector3(0.085, 0.07, 0.055), shared_material(Color("5c625e"), 0.94))
 	loaded_stone.name = "LoadedStone"
 	var left_band := add_sling_rod(sling, Vector3(-0.19, 0.70, 0), pouch.position + Vector3(-0.04, 0, 0.0), 0.016, elastic)
 	var right_band := add_sling_rod(sling, Vector3(0.19, 0.70, 0), pouch.position + Vector3(0.04, 0, 0.0), 0.016, elastic)
@@ -4221,14 +4271,16 @@ func update_desert_mob(enemy: CharacterBody3D, delta: float) -> void:
 	if is_snake:
 		var head = enemy.get_meta("snake_head", null)
 		var segments: Array = enemy.get_meta("snake_segments", [])
+		var rest_positions: Array = enemy.get_meta("snake_rest_positions", [])
+		var sway_phases: Array = enemy.get_meta("snake_sway_phases", [])
 		for i in range(segments.size()):
 			var segment = segments[i]
 			if is_instance_valid(segment):
-				var rest_position: Vector3 = segment.get_meta("rest_position", segment.position)
-				var sway_phase := float(segment.get_meta("sway_phase", float(i) * 0.4))
+				var rest_position: Vector3 = rest_positions[i]
+				var sway_phase: float = sway_phases[i]
 				segment.position = rest_position + Vector3(sin(clock * 1.8 + sway_phase) * 0.025, sin(clock * 2.2 + sway_phase) * 0.018, 0.0)
 		if is_instance_valid(head):
-			var head_rest: Vector3 = head.get_meta("rest_position", head.position)
+			var head_rest: Vector3 = enemy.get_meta("snake_head_rest_position", head.position)
 			if attacking:
 				head.position.y = head_rest.y + 0.05
 			else:
@@ -4275,8 +4327,9 @@ func update_desert_mob(enemy: CharacterBody3D, delta: float) -> void:
 		if is_instance_valid(sand_aura):
 			sand_aura.rotation.y = fmod(clock * 1.6, TAU)
 			sand_aura.position.y = 0.06 + sin(clock * 3.2) * 0.035
-			for i in range(sand_aura.get_child_count()):
-				var storm_part := sand_aura.get_child(i) as Node3D
+			var storm_parts: Array = enemy.get_meta("sand_aura_parts", [])
+			for i in range(storm_parts.size()):
+				var storm_part := storm_parts[i] as Node3D
 				if is_instance_valid(storm_part):
 					storm_part.rotation.y = sin(clock * 2.4 + float(i) * 1.7) * 0.13
 			var aura_clock := float(enemy.get_meta("sand_aura_clock", 0.0)) - delta
@@ -4392,7 +4445,7 @@ func update_hostile_projectiles(delta: float) -> void:
 		projectile.global_position += shot.direction * (10.0 if bool(shot.get("poison", false)) else 8.5) * delta
 		projectile.rotate_y(delta * 2.8)
 		shot.life = float(shot.get("life", 0.0)) - delta
-		if shot.life <= 0.0 or projectile.global_position.distance_to(player.global_position) > 65.0:
+		if shot.life <= 0.0 or projectile.global_position.distance_squared_to(player.global_position) > 65.0 * 65.0:
 			projectile.queue_free()
 			hostile_projectiles.remove_at(i)
 		else:
@@ -4599,6 +4652,7 @@ func spawn_miniboss_fire_trail(at: Vector3) -> void:
 	shape_node.position.y = 0.16
 	fire.add_child(shape_node)
 	var fire_colors := [Color("ff3929"), Color("ff7a24"), Color("ffd447"), Color("e53a28")]
+	var flames: Array[MeshInstance3D] = []
 	for i in range(4):
 		var cone := CylinderMesh.new()
 		cone.top_radius = 0.015
@@ -4606,13 +4660,15 @@ func spawn_miniboss_fire_trail(at: Vector3) -> void:
 		cone.height = round_rng.randf_range(0.42, 0.68)
 		var flame := MeshInstance3D.new()
 		flame.mesh = cone
-		flame.material_override = material(fire_colors[i], 0.35, true)
+		flame.material_override = shared_material(fire_colors[i], 0.35, true)
 		flame.position = Vector3(round_rng.randf_range(-0.3, 0.3), cone.height * 0.36, round_rng.randf_range(-0.3, 0.3))
 		flame.scale = Vector3.ONE * round_rng.randf_range(0.75, 1.15)
 		flame.rotation.z = deg_to_rad(round_rng.randf_range(-16.0, 16.0))
 		flame.set_meta("base_scale", flame.scale)
 		flame.set_meta("phase", round_rng.randf_range(0.0, TAU))
 		fire.add_child(flame)
+		flames.append(flame)
+	fire.set_meta("flames", flames)
 	add_child(fire)
 	fire.global_position = Vector3(at.x, 0.0, at.z)
 	fire.body_entered.connect(_on_miniboss_fire_body_entered.bind(fire))
@@ -4632,9 +4688,9 @@ func update_fire_trails(delta: float) -> void:
 			continue
 		var age := float(fire.get_meta("age", 0.0)) + delta
 		fire.set_meta("age", age)
-		for child in fire.get_children():
-			if not (child is MeshInstance3D): continue
-			var flame := child as MeshInstance3D
+		var flames: Array = fire.get_meta("flames", [])
+		for flame in flames:
+			if not is_instance_valid(flame): continue
 			var phase := float(flame.get_meta("phase", 0.0)) + delta * 9.0
 			flame.set_meta("phase", phase)
 			var base_scale: Vector3 = flame.get_meta("base_scale", Vector3.ONE)
@@ -4872,12 +4928,27 @@ func spawn_combat_number(target: Node3D, amount: int, critical: bool, source: St
 	add_child(label)
 	label.global_position = target.global_position + Vector3(round_rng.randf_range(-0.25, 0.25), 1.65, 0)
 	combat_numbers_active += 1
-	var tween := create_tween()
-	tween.tween_property(label, "position:y", label.position.y + 0.85, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tween.tween_callback(func():
-		combat_numbers_active = maxi(0, combat_numbers_active - 1)
-		if is_instance_valid(label): label.queue_free()
-	)
+	combat_number_labels.append({"node": label, "start_y": label.position.y, "elapsed": 0.0})
+
+func update_combat_numbers(delta: float) -> void:
+	for i in range(combat_number_labels.size() - 1, -1, -1):
+		var entry: Dictionary = combat_number_labels[i]
+		var label: Label3D = entry.node
+		if not is_instance_valid(label):
+			combat_numbers_active = maxi(0, combat_numbers_active - 1)
+			combat_number_labels.remove_at(i)
+			continue
+		var elapsed := float(entry.elapsed) + delta
+		var progress := clampf(elapsed / 0.55, 0.0, 1.0)
+		var eased := 1.0 - (1.0 - progress) * (1.0 - progress)
+		label.position.y = float(entry.start_y) + 0.85 * eased
+		if progress >= 1.0:
+			label.queue_free()
+			combat_numbers_active = maxi(0, combat_numbers_active - 1)
+			combat_number_labels.remove_at(i)
+		else:
+			entry.elapsed = elapsed
+			combat_number_labels[i] = entry
 
 func update_status_label(target: Node, statuses: Dictionary) -> void:
 	var label := target.get_node_or_null("CombatStatusLabel") as Label3D
@@ -4946,13 +5017,11 @@ func trigger_combat_effects(trigger: String, target: Node, at: Vector3) -> void:
 
 func combat_explosion(at: Vector3) -> void:
 	var pulse := MeshInstance3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radius = 0.5
-	sphere.height = 1.0
-	pulse.mesh = sphere
-	var glow := material(Color(1.0, 0.35, 0.07, 0.46), 0.5, true)
-	glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	pulse.material_override = glow
+	pulse.mesh = get_shared_sphere_mesh()
+	if explosion_pulse_material == null:
+		explosion_pulse_material = material(Color(1.0, 0.35, 0.07, 0.46), 0.5, true)
+		explosion_pulse_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pulse.material_override = explosion_pulse_material
 	add_child(pulse)
 	pulse.global_position = at + Vector3(0, 0.65, 0)
 	pulse.scale = Vector3.ONE * 0.2
@@ -4963,13 +5032,13 @@ func combat_explosion(at: Vector3) -> void:
 		if enemy is Node3D and is_instance_valid(enemy) and not enemy.is_queued_for_deletion():
 			var offset: Vector3 = enemy.global_position - at
 			offset.y = 0.0
-			if offset.length() <= 2.8: damage_enemy(enemy, 8, "explosion", false)
+			if offset.length_squared() <= 2.8 * 2.8: damage_enemy(enemy, 8, "explosion", false)
 
 func combat_chain(at: Vector3, origin: Node) -> void:
 	var candidates: Array = []
 	for enemy in get_tree().get_nodes_in_group("enemies"):
 		if enemy == origin or not (enemy is Node3D) or not is_instance_valid(enemy) or enemy.is_queued_for_deletion(): continue
-		if enemy.global_position.distance_to(at) <= 4.0: candidates.append(enemy)
+		if enemy.global_position.distance_squared_to(at) <= 4.0 * 4.0: candidates.append(enemy)
 	candidates.sort_custom(func(a, b): return a.global_position.distance_squared_to(at) < b.global_position.distance_squared_to(at))
 	for i in range(mini(2, candidates.size())):
 		damage_enemy(candidates[i], 6, "chain", false)
@@ -5125,13 +5194,16 @@ func animate_miniboss_resurrection(enemy: CharacterBody3D) -> void:
 	)
 
 func spawn_resurrection_sparks(at: Vector3) -> void:
-	var spark_mesh := SphereMesh.new()
-	spark_mesh.radius = 0.07
-	spark_mesh.height = 0.14
+	var spark_mesh := get_shared_sphere_mesh()
+	var spark_materials: Array[StandardMaterial3D] = [
+		shared_material(Color("d36bff"), 0.25, true),
+		shared_material(Color("ff72bf"), 0.25, true)
+	]
 	for i in range(9):
 		var spark := MeshInstance3D.new()
 		spark.mesh = spark_mesh
-		spark.material_override = material(Color("d36bff") if i % 2 == 0 else Color("ff72bf"), 0.25, true)
+		spark.material_override = spark_materials[i % spark_materials.size()]
+		spark.scale = Vector3.ONE * 0.14
 		add_child(spark)
 		spark.global_position = at
 		var offset := Vector3(round_rng.randf_range(-0.75, 0.75), round_rng.randf_range(0.45, 1.5), round_rng.randf_range(-0.75, 0.75))
@@ -5144,21 +5216,17 @@ func spawn_resurrection_sparks(at: Vector3) -> void:
 
 func show_enemy_hit_feedback(target: Node3D) -> void:
 	if not is_instance_valid(target) or not target.is_inside_tree(): return
-	var flash_id := int(target.get_meta("hit_flash_id", 0)) + 1
-	target.set_meta("hit_flash_id", flash_id)
-	for mesh in target.find_children("*", "MeshInstance3D", true, false):
-		(mesh as MeshInstance3D).material_overlay = red_flash_material
-	var target_ref: WeakRef = weakref(target)
-	var fade := create_tween()
-	fade.tween_interval(0.11)
-	fade.tween_callback(func():
-		var live = target_ref.get_ref()
-		if not is_instance_valid(live) or int(live.get_meta("hit_flash_id", -1)) != flash_id: return
-		for mesh in live.find_children("*", "MeshInstance3D", true, false):
-			(mesh as MeshInstance3D).material_overlay = null
-	)
+	if not target.has_meta("hit_feedback_meshes"):
+		target.set_meta("hit_feedback_meshes", target.find_children("*", "MeshInstance3D", true, false))
+	var hit_meshes: Array = target.get_meta("hit_feedback_meshes", [])
+	for mesh in hit_meshes:
+		if is_instance_valid(mesh): (mesh as MeshInstance3D).material_overlay = red_flash_material
+	if not target.has_meta("hit_feedback_timer"):
+		enemy_hit_feedback_targets.append(weakref(target))
+	target.set_meta("hit_feedback_timer", 0.11)
 	var origin := target.global_position + Vector3(0, 0.95, 0)
-	for i in range(5):
+	var speck_count := mini(2, maxi(0, MAX_BLOOD_SPRAYS - blood_sprays.size()))
+	for i in range(speck_count):
 		var speck := Sprite3D.new()
 		speck.texture = blood_texture
 		speck.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -5168,6 +5236,22 @@ func show_enemy_hit_feedback(target: Node3D) -> void:
 		speck.global_position = origin
 		var velocity := Vector3(round_rng.randf_range(-2.2, 2.2), round_rng.randf_range(0.7, 2.4), round_rng.randf_range(-2.2, 2.2))
 		blood_sprays.append({"node": speck, "velocity": velocity, "life": round_rng.randf_range(0.25, 0.42)})
+
+func update_enemy_hit_feedback(delta: float) -> void:
+	for i in range(enemy_hit_feedback_targets.size() - 1, -1, -1):
+		var target_ref: WeakRef = enemy_hit_feedback_targets[i]
+		var target = target_ref.get_ref()
+		if not is_instance_valid(target):
+			enemy_hit_feedback_targets.remove_at(i)
+			continue
+		var remaining := float(target.get_meta("hit_feedback_timer", 0.0)) - delta
+		if remaining > 0.0:
+			target.set_meta("hit_feedback_timer", remaining)
+			continue
+		for mesh in target.get_meta("hit_feedback_meshes", []):
+			if is_instance_valid(mesh): (mesh as MeshInstance3D).material_overlay = null
+		target.remove_meta("hit_feedback_timer")
+		enemy_hit_feedback_targets.remove_at(i)
 
 func spawn_experience_orb(at: Vector3, amount: int = 1, tier: String = "common") -> void:
 	if amount <= 0: return
@@ -5186,10 +5270,8 @@ func spawn_experience_orb(at: Vector3, amount: int = 1, tier: String = "common")
 	orb_shape_node.shape = orb_shape
 	orb.add_child(orb_shape_node)
 	var orb_mesh := MeshInstance3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radius = 0.22
-	sphere.height = 0.44
-	orb_mesh.mesh = sphere
+	orb_mesh.mesh = get_shared_sphere_mesh()
+	orb_mesh.scale = Vector3.ONE * 0.44
 	orb_mesh.name = "OrbMesh"
 	orb.add_child(orb_mesh)
 	orb.position = at + Vector3(0, 0.42, 0)
@@ -5206,21 +5288,35 @@ func _on_experience_orb_body_entered(body: Node3D, orb: Area3D) -> void:
 
 func update_experience_orbs(delta: float) -> void:
 	var orbs := get_tree().get_nodes_in_group("experience_orbs")
+	var merge_buckets: Dictionary = {}
 	for orb in orbs:
 		if not is_instance_valid(orb) or orb.is_queued_for_deletion(): continue
 		orb.set_meta("orb_age", float(orb.get_meta("orb_age", 0.0)) + delta)
-		if orb.has_meta("merge_partner"):
-			update_experience_orb_merge_motion(orb, delta)
-			continue
-		if float(orb.get_meta("orb_age", 0.0)) >= 4.0:
-			for nearby in orbs:
-				if nearby == orb or not is_instance_valid(nearby) or nearby.is_queued_for_deletion(): continue
-				if nearby.has_meta("merge_partner"): continue
-				if float(nearby.get_meta("orb_age", 0.0)) < 4.0: continue
-				if orb.global_position.distance_to(nearby.global_position) <= 3.5:
-					orb.set_meta("merge_partner", nearby)
-					nearby.set_meta("merge_partner", orb)
-					break
+		if orb.has_meta("merge_partner") or float(orb.get_meta("orb_age", 0.0)) < 4.0: continue
+		var bucket_position: Vector3 = orb.global_position
+		var bucket_cell := Vector2i(floori(bucket_position.x / EXPERIENCE_ORB_MERGE_DISTANCE), floori(bucket_position.z / EXPERIENCE_ORB_MERGE_DISTANCE))
+		var orb_bucket: Array = merge_buckets.get(bucket_cell, [])
+		orb_bucket.append(orb)
+		merge_buckets[bucket_cell] = orb_bucket
+	for orb in orbs:
+		if not is_instance_valid(orb) or orb.is_queued_for_deletion(): continue
+		if not orb.has_meta("merge_partner") and float(orb.get_meta("orb_age", 0.0)) >= 4.0:
+			var orb_position: Vector3 = orb.global_position
+			var orb_cell := Vector2i(floori(orb_position.x / EXPERIENCE_ORB_MERGE_DISTANCE), floori(orb_position.z / EXPERIENCE_ORB_MERGE_DISTANCE))
+			var found_partner: Area3D
+			for cell_x in range(orb_cell.x - 1, orb_cell.x + 2):
+				for cell_z in range(orb_cell.y - 1, orb_cell.y + 2):
+					var partner_bucket: Array = merge_buckets.get(Vector2i(cell_x, cell_z), [])
+					for nearby in partner_bucket:
+						if nearby == orb or nearby.has_meta("merge_partner"): continue
+						if orb_position.distance_squared_to(nearby.global_position) <= EXPERIENCE_ORB_MERGE_DISTANCE * EXPERIENCE_ORB_MERGE_DISTANCE:
+							found_partner = nearby
+							break
+					if is_instance_valid(found_partner): break
+				if is_instance_valid(found_partner): break
+			if is_instance_valid(found_partner):
+				orb.set_meta("merge_partner", found_partner)
+				found_partner.set_meta("merge_partner", orb)
 		if orb.has_meta("merge_partner"):
 			update_experience_orb_merge_motion(orb, delta)
 			continue
@@ -5268,8 +5364,8 @@ func update_experience_orb_visual(orb: Area3D) -> void:
 	orb.set_meta("experience_tier", tier)
 	var orb_mesh := orb.get_node_or_null("OrbMesh") as MeshInstance3D
 	if orb_mesh != null:
-		orb_mesh.scale = Vector3.ONE * size_scale
-		orb_mesh.material_override = material(experience_tier_color(tier), 0.3, true)
+		orb_mesh.scale = Vector3.ONE * (0.44 * size_scale)
+		orb_mesh.material_override = shared_material(experience_tier_color(tier), 0.3, true)
 	var shape_node := orb.get_child(0) as CollisionShape3D
 	if shape_node != null and shape_node.shape is SphereShape3D:
 		(shape_node.shape as SphereShape3D).radius = maxf(0.30, 0.48 * size_scale)
@@ -5920,7 +6016,8 @@ func set_player_red_flash(enabled: bool) -> void:
 
 func spawn_blood_sprays() -> void:
 	if blood_texture == null or not is_instance_valid(player) or not player.is_inside_tree(): return
-	for i in range(8):
+	var speck_count := mini(8, maxi(0, MAX_BLOOD_SPRAYS - blood_sprays.size()))
+	for i in range(speck_count):
 		var speck := Sprite3D.new()
 		speck.texture = blood_texture
 		speck.billboard = BaseMaterial3D.BILLBOARD_ENABLED
