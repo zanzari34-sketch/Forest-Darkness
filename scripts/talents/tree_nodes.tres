@@ -1,0 +1,1479 @@
+[gd_resource type="JSON" format=3]
+
+[resource]
+data = {
+  "nodes": {
+    "start_z": {
+      "id": "start_z",
+      "name": "Зомби",
+      "type": "start",
+      "pos": [
+        -720,
+        0
+      ],
+      "cost": 0,
+      "mods": [],
+      "detail": "Гниющая стойкость. Через 4 с без полученного урона восстанавливает 10 HP/с.",
+      "owner": "zombie"
+    },
+    "start_b": {
+      "id": "start_b",
+      "name": "Летучая мышь",
+      "type": "start",
+      "pos": [
+        720,
+        0
+      ],
+      "cost": 0,
+      "mods": [],
+      "detail": "Эхо стаи. 15% шанс выпустить дополнительную мышь после атаки. Она не запускает эхо.",
+      "owner": "bat"
+    },
+    "n1": {
+      "id": "n1",
+      "name": "Костяная крепость",
+      "type": "notable",
+      "pos": [
+        -480,
+        -270
+      ],
+      "cost": 25,
+      "mods": [
+        {
+          "stat": "armor",
+          "type": "flat",
+          "value": 30,
+          "tags": []
+        }
+      ],
+      "detail": "Костяная шкура · открывает «Панцирь» в наградах и оружии.",
+      "owner": "zombie"
+    },
+    "n2": {
+      "id": "n2",
+      "name": "Разрывающие когти",
+      "type": "notable",
+      "pos": [
+        -480,
+        270
+      ],
+      "cost": 25,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.15,
+          "tags": [
+            "melee"
+          ]
+        }
+      ],
+      "detail": "Широкие когти · открывает усиление урона по области.",
+      "owner": "zombie"
+    },
+    "n3": {
+      "id": "n3",
+      "name": "Ритм стаи",
+      "type": "notable",
+      "pos": [
+        480,
+        -270
+      ],
+      "cost": 25,
+      "mods": [
+        {
+          "stat": "attack_speed",
+          "type": "increased",
+          "value": 0.12,
+          "tags": []
+        }
+      ],
+      "detail": "Плотная перепонка · открывает «Панцирь» в наградах и оружии.",
+      "owner": "bat"
+    },
+    "n4": {
+      "id": "n4",
+      "name": "Зоркость ночи",
+      "type": "notable",
+      "pos": [
+        480,
+        270
+      ],
+      "cost": 25,
+      "mods": [
+        {
+          "stat": "crit_chance",
+          "type": "flat",
+          "value": 0.06,
+          "tags": []
+        }
+      ],
+      "detail": "Резонанс эха · открывает усиление критического урона.",
+      "owner": "bat"
+    },
+    "n5": {
+      "id": "n5",
+      "name": "Вирулентность",
+      "type": "notable",
+      "pos": [
+        -105,
+        -105
+      ],
+      "cost": 25,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.25,
+          "tags": [
+            "poison"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "shared"
+    },
+    "n6": {
+      "id": "n6",
+      "name": "Очаг разрушения",
+      "type": "notable",
+      "pos": [
+        -105,
+        105
+      ],
+      "cost": 25,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.2,
+          "tags": [
+            "area"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "shared"
+    },
+    "n7": {
+      "id": "n7",
+      "name": "Хищный инстинкт",
+      "type": "notable",
+      "pos": [
+        65,
+        -105
+      ],
+      "cost": 25,
+      "mods": [
+        {
+          "stat": "crit_multiplier",
+          "type": "increased",
+          "value": 0.2,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "shared"
+    },
+    "n8": {
+      "id": "n8",
+      "name": "Призрачная поступь",
+      "type": "notable",
+      "pos": [
+        65,
+        105
+      ],
+      "cost": 25,
+      "mods": [
+        {
+          "stat": "move_speed",
+          "type": "increased",
+          "value": 0.08,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "shared"
+    },
+    "k1": {
+      "id": "k1",
+      "name": "Костяной бастион",
+      "type": "keystone",
+      "pos": [
+        -225,
+        -365
+      ],
+      "cost": 60,
+      "mods": [
+        {
+          "stat": "armor",
+          "type": "flat",
+          "value": 50,
+          "tags": []
+        },
+        {
+          "stat": "attack_speed",
+          "type": "more",
+          "value": -0.2,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "k2": {
+      "id": "k2",
+      "name": "Кровавый размах",
+      "type": "keystone",
+      "pos": [
+        -225,
+        365
+      ],
+      "cost": 60,
+      "mods": [
+        {
+          "stat": "claw_reach",
+          "type": "increased",
+          "value": 0.4,
+          "tags": []
+        },
+        {
+          "stat": "damage",
+          "type": "more",
+          "value": -0.2,
+          "tags": [
+            "direct"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "k3": {
+      "id": "k3",
+      "name": "Бесконечная стая",
+      "type": "keystone",
+      "pos": [
+        225,
+        -365
+      ],
+      "cost": 60,
+      "mods": [
+        {
+          "stat": "extra_projectiles",
+          "type": "flat",
+          "value": 2,
+          "tags": []
+        },
+        {
+          "stat": "damage",
+          "type": "more",
+          "value": -0.3,
+          "tags": [
+            "projectile"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "k4": {
+      "id": "k4",
+      "name": "Острый полёт",
+      "type": "keystone",
+      "pos": [
+        225,
+        365
+      ],
+      "cost": 60,
+      "mods": [
+        {
+          "stat": "crit_chance",
+          "type": "more",
+          "value": 1,
+          "tags": []
+        },
+        {
+          "stat": "crit_multiplier",
+          "type": "more",
+          "value": -0.25,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "a1": {
+      "id": "a1",
+      "name": "Живая плоть I",
+      "type": "small",
+      "pos": [
+        -662.3350441511392,
+        -45.40892813434591
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "health",
+          "type": "flat",
+          "value": 5,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "a2": {
+      "id": "a2",
+      "name": "Живая плоть II",
+      "type": "small",
+      "pos": [
+        -608.3617729367761,
+        -94.09935372157872
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "health",
+          "type": "flat",
+          "value": 5,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "a3": {
+      "id": "a3",
+      "name": "Живая плоть III",
+      "type": "small",
+      "pos": [
+        -560.3617729367761,
+        -148.09935372157872
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "health",
+          "type": "flat",
+          "value": 5,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "a4": {
+      "id": "a4",
+      "name": "Живая плоть IV",
+      "type": "small",
+      "pos": [
+        -518.3350441511392,
+        -207.4089281343459
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "health",
+          "type": "flat",
+          "value": 5,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "b1": {
+      "id": "b1",
+      "name": "Костная защита I",
+      "type": "small",
+      "pos": [
+        -424.4855750242076,
+        -276.8823329597152
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "armor",
+          "type": "flat",
+          "value": 5,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "b2": {
+      "id": "b2",
+      "name": "Костная защита II",
+      "type": "small",
+      "pos": [
+        -370.6955069495065,
+        -288.39320286446485
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "armor",
+          "type": "flat",
+          "value": 5,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "b3": {
+      "id": "b3",
+      "name": "Костная защита III",
+      "type": "small",
+      "pos": [
+        -319.6955069495065,
+        -307.39320286446485
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "armor",
+          "type": "flat",
+          "value": 5,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "b4": {
+      "id": "b4",
+      "name": "Костная защита IV",
+      "type": "small",
+      "pos": [
+        -271.4855750242076,
+        -333.8823329597152
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "armor",
+          "type": "flat",
+          "value": 5,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "c1": {
+      "id": "c1",
+      "name": "Острые когти I",
+      "type": "small",
+      "pos": [
+        -662.3350441511392,
+        45.40892813434591
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.04,
+          "tags": [
+            "melee"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "c2": {
+      "id": "c2",
+      "name": "Острые когти II",
+      "type": "small",
+      "pos": [
+        -608.3617729367761,
+        94.09935372157872
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.04,
+          "tags": [
+            "melee"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "c3": {
+      "id": "c3",
+      "name": "Острые когти III",
+      "type": "small",
+      "pos": [
+        -560.3617729367761,
+        148.09935372157872
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.04,
+          "tags": [
+            "melee"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "c4": {
+      "id": "c4",
+      "name": "Острые когти IV",
+      "type": "small",
+      "pos": [
+        -518.3350441511392,
+        207.4089281343459
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.04,
+          "tags": [
+            "melee"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "d1": {
+      "id": "d1",
+      "name": "Размах когтей I",
+      "type": "small",
+      "pos": [
+        -424.4855750242076,
+        276.8823329597152
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "claw_reach",
+          "type": "increased",
+          "value": 0.03,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "d2": {
+      "id": "d2",
+      "name": "Размах когтей II",
+      "type": "small",
+      "pos": [
+        -370.6955069495065,
+        288.39320286446485
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "claw_reach",
+          "type": "increased",
+          "value": 0.03,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "d3": {
+      "id": "d3",
+      "name": "Размах когтей III",
+      "type": "small",
+      "pos": [
+        -319.6955069495065,
+        307.39320286446485
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "claw_reach",
+          "type": "increased",
+          "value": 0.03,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "zombie"
+    },
+    "d4": {
+      "id": "d4",
+      "name": "Размах когтей IV",
+      "type": "small",
+      "pos": [
+        -271.4855750242076,
+        333.8823329597152
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "claw_reach",
+          "type": "increased",
+          "value": 0.03,
+          "tags": []
+        }
+      ],
+      "detail": "Мёртвый шаг · открывает усиление восстановления рывка.",
+      "owner": "zombie"
+    },
+    "e1": {
+      "id": "e1",
+      "name": "Быстрые крылья I",
+      "type": "small",
+      "pos": [
+        662.3350441511392,
+        -45.40892813434591
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "attack_speed",
+          "type": "increased",
+          "value": 0.03,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "e2": {
+      "id": "e2",
+      "name": "Быстрые крылья II",
+      "type": "small",
+      "pos": [
+        608.3617729367761,
+        -94.09935372157872
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "attack_speed",
+          "type": "increased",
+          "value": 0.03,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "e3": {
+      "id": "e3",
+      "name": "Быстрые крылья III",
+      "type": "small",
+      "pos": [
+        560.3617729367761,
+        -148.09935372157872
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "attack_speed",
+          "type": "increased",
+          "value": 0.03,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "e4": {
+      "id": "e4",
+      "name": "Быстрые крылья IV",
+      "type": "small",
+      "pos": [
+        518.3350441511392,
+        -207.4089281343459
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "attack_speed",
+          "type": "increased",
+          "value": 0.03,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "f1": {
+      "id": "f1",
+      "name": "Полёт хищника I",
+      "type": "small",
+      "pos": [
+        424.4855750242076,
+        -276.8823329597152
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.04,
+          "tags": [
+            "projectile"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "f2": {
+      "id": "f2",
+      "name": "Полёт хищника II",
+      "type": "small",
+      "pos": [
+        370.6955069495065,
+        -288.39320286446485
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.04,
+          "tags": [
+            "projectile"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "f3": {
+      "id": "f3",
+      "name": "Полёт хищника III",
+      "type": "small",
+      "pos": [
+        319.6955069495065,
+        -307.39320286446485
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.04,
+          "tags": [
+            "projectile"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "f4": {
+      "id": "f4",
+      "name": "Полёт хищника IV",
+      "type": "small",
+      "pos": [
+        271.4855750242076,
+        -333.8823329597152
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.04,
+          "tags": [
+            "projectile"
+          ]
+        }
+      ],
+      "detail": "Ночной прицел · открывает отдельный множитель урона снарядов.",
+      "owner": "bat"
+    },
+    "g1": {
+      "id": "g1",
+      "name": "Ночной прицел I",
+      "type": "small",
+      "pos": [
+        662.3350441511392,
+        45.40892813434591
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "crit_chance",
+          "type": "flat",
+          "value": 0.02,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "g2": {
+      "id": "g2",
+      "name": "Ночной прицел II",
+      "type": "small",
+      "pos": [
+        608.3617729367761,
+        94.09935372157872
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "crit_chance",
+          "type": "flat",
+          "value": 0.02,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "g3": {
+      "id": "g3",
+      "name": "Ночной прицел III",
+      "type": "small",
+      "pos": [
+        560.3617729367761,
+        148.09935372157872
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "crit_chance",
+          "type": "flat",
+          "value": 0.02,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "g4": {
+      "id": "g4",
+      "name": "Ночной прицел IV",
+      "type": "small",
+      "pos": [
+        518.3350441511392,
+        207.4089281343459
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "crit_chance",
+          "type": "flat",
+          "value": 0.02,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "h1": {
+      "id": "h1",
+      "name": "Лёгкие крылья I",
+      "type": "small",
+      "pos": [
+        424.4855750242076,
+        276.8823329597152
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "move_speed",
+          "type": "increased",
+          "value": 0.02,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "h2": {
+      "id": "h2",
+      "name": "Лёгкие крылья II",
+      "type": "small",
+      "pos": [
+        370.6955069495065,
+        288.39320286446485
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "move_speed",
+          "type": "increased",
+          "value": 0.02,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "h3": {
+      "id": "h3",
+      "name": "Лёгкие крылья III",
+      "type": "small",
+      "pos": [
+        319.6955069495065,
+        307.39320286446485
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "move_speed",
+          "type": "increased",
+          "value": 0.02,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "h4": {
+      "id": "h4",
+      "name": "Лёгкие крылья IV",
+      "type": "small",
+      "pos": [
+        271.4855750242076,
+        333.8823329597152
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "move_speed",
+          "type": "increased",
+          "value": 0.02,
+          "tags": []
+        }
+      ],
+      "detail": "",
+      "owner": "bat"
+    },
+    "i1": {
+      "id": "i1",
+      "name": "Заражение I",
+      "type": "small",
+      "pos": [
+        -212.74107298957816,
+        -307.58104323557933
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.05,
+          "tags": [
+            "poison"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "shared"
+    },
+    "i2": {
+      "id": "i2",
+      "name": "Заражение II",
+      "type": "small",
+      "pos": [
+        -195.9974551615308,
+        -252.23194377160115
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.05,
+          "tags": [
+            "poison"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "shared"
+    },
+    "i3": {
+      "id": "i3",
+      "name": "Заражение III",
+      "type": "small",
+      "pos": [
+        -171.9974551615308,
+        -200.23194377160115
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.05,
+          "tags": [
+            "poison"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "shared"
+    },
+    "i4": {
+      "id": "i4",
+      "name": "Заражение IV",
+      "type": "small",
+      "pos": [
+        -140.74107298957816,
+        -151.5810432355793
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.05,
+          "tags": [
+            "poison"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "shared"
+    },
+    "j1": {
+      "id": "j1",
+      "name": "Разрушение I",
+      "type": "small",
+      "pos": [
+        -212.74107298957816,
+        307.58104323557933
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.05,
+          "tags": [
+            "area"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "shared"
+    },
+    "j2": {
+      "id": "j2",
+      "name": "Разрушение II",
+      "type": "small",
+      "pos": [
+        -195.9974551615308,
+        252.23194377160115
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.05,
+          "tags": [
+            "area"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "shared"
+    },
+    "j3": {
+      "id": "j3",
+      "name": "Разрушение III",
+      "type": "small",
+      "pos": [
+        -171.9974551615308,
+        200.23194377160115
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.05,
+          "tags": [
+            "area"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "shared"
+    },
+    "j4": {
+      "id": "j4",
+      "name": "Разрушение IV",
+      "type": "small",
+      "pos": [
+        -140.74107298957816,
+        151.5810432355793
+      ],
+      "cost": 5,
+      "mods": [
+        {
+          "stat": "damage",
+          "type": "increased",
+          "value": 0.05,
+          "tags": [
+            "area"
+          ]
+        }
+      ],
+      "detail": "",
+      "owner": "shared"
+    },
+    "socket1": {
+      "id": "socket1",
+      "name": "Гнездо гема",
+      "type": "socket",
+      "pos": [
+        -310,
+        -135
+      ],
+      "cost": 20,
+      "mods": [],
+      "detail": "Вставь гем в открытое гнездо. Правый клик возвращает очки и извлекает гем.",
+      "owner": "zombie"
+    },
+    "socket2": {
+      "id": "socket2",
+      "name": "Гнездо гема",
+      "type": "socket",
+      "pos": [
+        -310,
+        135
+      ],
+      "cost": 20,
+      "mods": [],
+      "detail": "Вставь гем в открытое гнездо. Правый клик возвращает очки и извлекает гем.",
+      "owner": "zombie"
+    },
+    "socket3": {
+      "id": "socket3",
+      "name": "Гнездо гема",
+      "type": "socket",
+      "pos": [
+        360,
+        -425
+      ],
+      "cost": 20,
+      "mods": [],
+      "detail": "Вставь гем в открытое гнездо. Правый клик возвращает очки и извлекает гем.",
+      "owner": "bat"
+    },
+    "socket4": {
+      "id": "socket4",
+      "name": "Гнездо гема",
+      "type": "socket",
+      "pos": [
+        360,
+        425
+      ],
+      "cost": 20,
+      "mods": [],
+      "detail": "Вставь гем в открытое гнездо. Правый клик возвращает очки и извлекает гем.",
+      "owner": "bat"
+    },
+    "socket5": {
+      "id": "socket5",
+      "name": "Гнездо гема",
+      "type": "socket",
+      "pos": [
+        -5,
+        -205
+      ],
+      "cost": 20,
+      "mods": [],
+      "detail": "Вставь гем в открытое гнездо. Правый клик возвращает очки и извлекает гем.",
+      "owner": "shared"
+    },
+    "socket6": {
+      "id": "socket6",
+      "name": "Гнездо гема",
+      "type": "socket",
+      "pos": [
+        -5,
+        205
+      ],
+      "cost": 20,
+      "mods": [],
+      "detail": "Вставь гем в открытое гнездо. Правый клик возвращает очки и извлекает гем.",
+      "owner": "shared"
+    }
+  },
+  "edges": [
+    [
+      "start_z",
+      "a1"
+    ],
+    [
+      "a1",
+      "a2"
+    ],
+    [
+      "a2",
+      "a3"
+    ],
+    [
+      "a3",
+      "a4"
+    ],
+    [
+      "a4",
+      "n1"
+    ],
+    [
+      "n1",
+      "b1"
+    ],
+    [
+      "b1",
+      "b2"
+    ],
+    [
+      "b2",
+      "b3"
+    ],
+    [
+      "b3",
+      "b4"
+    ],
+    [
+      "b4",
+      "k1"
+    ],
+    [
+      "start_z",
+      "c1"
+    ],
+    [
+      "c1",
+      "c2"
+    ],
+    [
+      "c2",
+      "c3"
+    ],
+    [
+      "c3",
+      "c4"
+    ],
+    [
+      "c4",
+      "n2"
+    ],
+    [
+      "n2",
+      "d1"
+    ],
+    [
+      "d1",
+      "d2"
+    ],
+    [
+      "d2",
+      "d3"
+    ],
+    [
+      "d3",
+      "d4"
+    ],
+    [
+      "d4",
+      "k2"
+    ],
+    [
+      "start_b",
+      "e1"
+    ],
+    [
+      "e1",
+      "e2"
+    ],
+    [
+      "e2",
+      "e3"
+    ],
+    [
+      "e3",
+      "e4"
+    ],
+    [
+      "e4",
+      "n3"
+    ],
+    [
+      "n3",
+      "f1"
+    ],
+    [
+      "f1",
+      "f2"
+    ],
+    [
+      "f2",
+      "f3"
+    ],
+    [
+      "f3",
+      "f4"
+    ],
+    [
+      "f4",
+      "k3"
+    ],
+    [
+      "start_b",
+      "g1"
+    ],
+    [
+      "g1",
+      "g2"
+    ],
+    [
+      "g2",
+      "g3"
+    ],
+    [
+      "g3",
+      "g4"
+    ],
+    [
+      "g4",
+      "n4"
+    ],
+    [
+      "n4",
+      "h1"
+    ],
+    [
+      "h1",
+      "h2"
+    ],
+    [
+      "h2",
+      "h3"
+    ],
+    [
+      "h3",
+      "h4"
+    ],
+    [
+      "h4",
+      "k4"
+    ],
+    [
+      "k1",
+      "i1"
+    ],
+    [
+      "i1",
+      "i2"
+    ],
+    [
+      "i2",
+      "i3"
+    ],
+    [
+      "i3",
+      "i4"
+    ],
+    [
+      "i4",
+      "n5"
+    ],
+    [
+      "k2",
+      "j1"
+    ],
+    [
+      "j1",
+      "j2"
+    ],
+    [
+      "j2",
+      "j3"
+    ],
+    [
+      "j3",
+      "j4"
+    ],
+    [
+      "j4",
+      "n6"
+    ],
+    [
+      "n3",
+      "n7"
+    ],
+    [
+      "n7",
+      "n8"
+    ],
+    [
+      "n8",
+      "n4"
+    ],
+    [
+      "k1",
+      "socket1"
+    ],
+    [
+      "socket1",
+      "n5"
+    ],
+    [
+      "k2",
+      "socket2"
+    ],
+    [
+      "socket2",
+      "n6"
+    ],
+    [
+      "n3",
+      "socket3"
+    ],
+    [
+      "socket3",
+      "k3"
+    ],
+    [
+      "n4",
+      "socket4"
+    ],
+    [
+      "socket4",
+      "k4"
+    ],
+    [
+      "n5",
+      "socket5"
+    ],
+    [
+      "socket5",
+      "n7"
+    ],
+    [
+      "n6",
+      "socket6"
+    ],
+    [
+      "socket6",
+      "n8"
+    ]
+  ]
+}

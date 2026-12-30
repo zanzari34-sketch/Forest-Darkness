@@ -1,5 +1,10 @@
 extends Node3D
 
+const Balance := preload("res://scripts/balance/combat_balance.gd")
+const TalentCatalog := preload("res://scripts/talents/talent_catalog.gd")
+const TreeProfile := preload("res://scripts/talents/tree_profile.gd")
+const Gems := preload("res://scripts/talents/gem_rules.gd")
+const TalentScreen := preload("res://scripts/talents/talent_screen.gd")
 const WALK_SPEED := 4.0
 const TURN_SPEED := 10.0
 const SWIPE_GAP := 0.16
@@ -27,13 +32,75 @@ const DIFFICULTY_NAMES := {"normal": "ОБЫЧНАЯ", "hard": "СЛОЖНАЯ",
 const WEAPON_DATA := {
 	"zombie_iron_claws": {"character": "zombie", "name": "Стальные костяшки", "rarity": "common", "effect": "+10% к скорости атак.", "attack_rate": 1.10, "reach": 0.0, "knockback": 1.0, "echo": 0.0, "projectile_radius": 0.0, "volley": 1, "special": ""},
 	"zombie_bone_sickles": {"character": "zombie", "name": "Костяные серпы", "rarity": "rare", "effect": "+18% к досягаемости когтей и +18% к отталкиванию.", "attack_rate": 1.0, "reach": 0.18, "knockback": 1.18, "echo": 0.0, "projectile_radius": 0.0, "volley": 1, "special": ""},
-	"zombie_grave_talons": {"character": "zombie", "name": "Когти Пожирателя", "rarity": "legendary", "effect": "+8% к скорости атаки и гнилой всплеск по соседям через каждые 4 попадания.", "attack_rate": 1.08, "reach": 0.10, "knockback": 1.12, "echo": 0.0, "projectile_radius": 0.0, "volley": 1, "special": "grave_burst"},
+	"zombie_grave_talons": {"character": "zombie", "name": "Когти Пожирателя", "rarity": "legendary", "effect": "+8% к скорости атаки, на 15% меньше урона когтей, всплеск по соседям каждые 4 попадания.", "attack_rate": 1.08, "reach": 0.10, "knockback": 1.12, "echo": 0.0, "projectile_radius": 0.0, "volley": 1, "special": "grave_burst"},
 	"bat_dusk_membranes": {"character": "bat", "name": "Сумрачные перепонки", "rarity": "common", "effect": "+10% к скорости взмаха и +8% к размеру снаряда.", "attack_rate": 1.10, "reach": 0.0, "knockback": 1.0, "echo": 0.0, "projectile_radius": 0.08, "volley": 1, "special": ""},
 	"bat_bone_swarm": {"character": "bat", "name": "Стая костяных крыльев", "rarity": "rare", "effect": "+12 процентных пунктов к шансу эхо-атаки и +10% к размеру снаряда.", "attack_rate": 1.0, "reach": 0.0, "knockback": 1.0, "echo": 0.12, "projectile_radius": 0.10, "volley": 1, "special": ""},
-	"bat_blood_moon": {"character": "bat", "name": "Крылья Кровавой Луны", "rarity": "legendary", "effect": "Выпускает веер из 3 летучих мышей; +8% к скорости атак.", "attack_rate": 1.08, "reach": 0.0, "knockback": 1.0, "echo": 0.08, "projectile_radius": 0.05, "volley": 3, "special": "blood_moon_volley"}
+	"bat_blood_moon": {"character": "bat", "name": "Крылья Кровавой Луны", "rarity": "legendary", "effect": "Веер из 3 летучих мышей, на 30% меньше урона снаряда, +8% к скорости атак.", "attack_rate": 1.08, "reach": 0.0, "knockback": 1.0, "echo": 0.08, "projectile_radius": 0.05, "volley": 3, "special": "blood_moon_volley"}
 }
 const WEAPON_RARITY_NAMES := {"common": "ОБЫЧНОЕ", "rare": "РЕДКОЕ", "legendary": "ЛЕГЕНДАРНОЕ"}
 const WEAPON_RARITY_COLORS := {"common": Color("c4c7c1"), "rare": Color("71b9ff"), "legendary": Color("f0c45e")}
+
+# Affix tiers are rolled independently for each dropped item.
+const WEAPON_AFFIXES := {
+	"fleet": {"name": "Лёгкий шаг", "stat": "move", "tier": 0, "min": 0.03, "max": 0.07},
+	"collector": {"name": "Притяжение", "stat": "magnet", "tier": 1, "min": 0.20, "max": 0.40},
+	"echo_flight": {"name": "Долгий полёт", "stat": "flight", "tier": 1, "min": 0.12, "max": 0.25, "character": "bat"},
+	"ghost_step": {"name": "Призрачный шаг", "stat": "move", "tier": 2, "min": 0.10, "max": 0.16},
+	"grave_magnet": {"name": "Зов могилы", "stat": "magnet", "tier": 2, "min": 0.45, "max": 0.70},
+	"fury": {"name": "Ярость", "stat": "rate", "tier": 0, "min": 0.04, "max": 0.10},
+	"force": {"name": "Сила", "stat": "knockback", "tier": 0, "min": 0.06, "max": 0.16},
+	"vigor": {"name": "Живучесть", "stat": "health", "tier": 0, "min": 1.0, "max": 2.0},
+	"stride": {"name": "Проворство", "stat": "dash", "tier": 0, "min": 0.04, "max": 0.10},
+	"long_talon": {"name": "Длинные когти", "stat": "reach", "tier": 1, "min": 0.10, "max": 0.22, "character": "zombie"},
+	"wide_wing": {"name": "Широкий размах", "stat": "radius", "tier": 1, "min": 0.10, "max": 0.22, "character": "bat"},
+	"repetition": {"name": "Отзвук", "stat": "echo", "tier": 1, "min": 0.05, "max": 0.12, "character": "bat"},
+	"swift": {"name": "Стремительность", "stat": "rate", "tier": 1, "min": 0.12, "max": 0.22},
+	"blood_pact": {"name": "Кровавый договор", "stat": "health", "tier": 2, "min": 3.0, "max": 4.0},
+	"relentless": {"name": "Неудержимость", "stat": "rate", "tier": 2, "min": 0.22, "max": 0.32},
+	"long_reach": {"name": "Хищный размах", "stat": "reach", "tier": 2, "min": 0.23, "max": 0.34, "character": "zombie"},
+	"bat_echo": {"name": "Бесконечное эхо", "stat": "echo", "tier": 2, "min": 0.13, "max": 0.20, "character": "bat"}
+}
+const WEAPON_PASSIVES := {
+	"siphon": {"name": "Кровопийца", "description": "Убийство восстанавливает 10 HP раз в 2 секунды.", "tier": 0},
+	"momentum": {"name": "Разгон", "description": "Убийство сокращает ожидание рывка на 0,15 с.", "tier": 0},
+	"fracture": {"name": "Разлом", "description": "Попадание с шансом 15% наносит ещё 5 урона.", "tier": 1},
+	"harvest": {"name": "Жатва", "description": "Сферы опыта дают на 20% больше опыта.", "tier": 1},
+	"grave_echo": {"name": "Гнилое эхо", "description": "Каждое четвёртое попадание вызывает всплеск по соседям.", "tier": 2, "character": "zombie"},
+	"blood_flock": {"name": "Кровавая стая", "description": "Взмах выпускает веер из трёх снарядов.", "tier": 2, "character": "bat"},
+	"devour": {"name": "Поглощение", "description": "Убийство восстанавливает 10 HP раз в 0,8 секунды.", "tier": 2},
+	"rich_harvest": {"name": "Щедрая жатва", "description": "Сферы опыта дают на 35% больше опыта.", "tier": 2}
+}
+var run_combat_modifiers: Array[Dictionary] = []
+var run_armor := 0.0
+var run_life_on_kill := 0
+var healing_window := 0.0
+var healing_used := 0
+var combat_numbers_active := 0
+var run_curses := 0
+var pending_swarm_loot: Array = []
+var checkpoint_loot_count := 0
+var debug_wave := 30
+var debug_build := "crit"
+var debug_run := false
+var inventory_selected_uid := ""
+var inventory_scroll: ScrollContainer
+var inventory_scroll_position := 0
+var weapon_icon_cache: Dictionary = {}
+var run_weapon_passive := ""
+var run_move_bonus := 0.0
+var run_magnet_bonus := 0.0
+var run_xp_fraction := 0.0
+var run_weapon_base_id := ""
+var profile_save_pending := false
+var profile_save_clock := 0.0
+var weapon_uid_counter := 0
+var run_damage_dealt := 0
+var run_enemies_killed := 0
+var run_xp_collected := 0
+var run_elapsed := 0.0
+var swarm_active := false
+var swarm_elapsed := 0.0
+var weapon_siphon_clock := 0.0
 
 var player: CharacterBody3D
 var camera: Camera3D
@@ -72,10 +139,10 @@ var boss_health_label: Label
 var boss_health_bar: ProgressBar
 var selected_character := "zombie"
 var selected_map := "forest"
-var profile := {"forest_kills": 0, "bat_achievement_ready": false, "bat_unlocked": false, "normal_completed": false, "selected_difficulty": "normal", "zombie_meta_xp": 0, "bat_meta_xp": 0, "zombie_talents": [], "bat_talents": [], "zombie_weapon_collection": [], "bat_weapon_collection": [], "zombie_equipped_weapon": "", "bat_equipped_weapon": "", "talent_schema": 1}
+var profile := {"forest_kills": 0, "bat_achievement_ready": false, "bat_unlocked": false, "normal_completed": false, "selected_difficulty": "normal", "zombie_meta_xp": 0, "bat_meta_xp": 0, "zombie_talents": [], "bat_talents": [], "zombie_weapon_collection": [], "bat_weapon_collection": [], "zombie_equipped_weapon": "", "bat_equipped_weapon": "", "talent_schema": 2, "tree_schema": 3, "tree_allocations": {"zombie": [], "bat": []}, "tree_sockets": {"zombie": {}, "bat": {}}, "gem_inventory": []}
 var selected_difficulty := "normal"
-var player_health := 10
-var player_max_health := 10
+var player_health := 100
+var player_max_health := 100
 var character_level := 1
 var experience := 0
 var experience_to_next_level := 8
@@ -107,6 +174,12 @@ var current_music_path := ""
 var settings_return_screen := "menu"
 var zombie_regen_clock := 0.0
 var talent_tree_canvas: Control
+var tree_screen
+var tree_graph := TalentCatalog.build()
+var tree_links := TalentCatalog.adjacency(tree_graph["edges"])
+var pending_swarm_gems: Array = []
+var run_extra_projectiles := 0
+var regen_fraction := 0.0
 var talent_tree_character := "zombie"
 var developer_return_screen := "menu"
 var developer_character := "zombie"
@@ -126,8 +199,8 @@ var round_elapsed := 0.0
 var round_spawn_clock := 0.0
 var round_rng := RandomNumberGenerator.new()
 var boss: CharacterBody3D
-var boss_health := 20
-var boss_max_health := 20
+var boss_health := 200
+var boss_max_health := 200
 var boss_title := "КОРОЛЕВСКИЙ ВЕПРЬ"
 var boss_state := ""
 var boss_state_timer := 0.0
@@ -808,7 +881,7 @@ func make_equipped_weapon_slot(slot_size: float) -> Control:
 	var weapon_id := get_equipped_weapon_id(selected_character)
 	var item: Dictionary = WEAPON_DATA[weapon_id] if not weapon_id.is_empty() and WEAPON_DATA.has(weapon_id) else {}
 	var rarity := String(item.get("rarity", ""))
-	var border := WEAPON_RARITY_COLORS[rarity] if WEAPON_RARITY_COLORS.has(rarity) else Color("d5c293")
+	var border: Color = WEAPON_RARITY_COLORS[rarity] if WEAPON_RARITY_COLORS.has(rarity) else Color("d5c293")
 	var slot := PanelContainer.new()
 	slot.custom_minimum_size = Vector2(slot_size, slot_size)
 	slot.tooltip_text = String(item.get("effect", "Врожденное оружие героя. Предмет можно будет получить с босса."))
@@ -984,7 +1057,8 @@ func make_interface() -> void:
 	var preview_environment_node := WorldEnvironment.new()
 	var preview_environment := Environment.new()
 	preview_environment.background_mode = Environment.BG_COLOR
-	preview_environment.background_color = Color("26332f")
+	preview_viewport.transparent_bg = true
+	preview_environment.background_color = Color(0.06, 0.09, 0.08, 0.0)
 	preview_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	preview_environment.ambient_light_color = Color("d0d5c1")
 	preview_environment.ambient_light_energy = 0.8
@@ -1028,6 +1102,7 @@ func make_interface() -> void:
 	preview_drag_hint.add_theme_color_override("font_color", Color("aeb6a7"))
 	preview_frame.add_child(preview_drag_hint)
 	root.add_child(preview_frame)
+	preview_container.reparent(preview_frame, false)
 	panel = PanelContainer.new()
 	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	panel.custom_minimum_size = Vector2(440, 470)
@@ -1230,7 +1305,7 @@ func apply_settings() -> void:
 	if is_instance_valid(ui_root):
 		ui_root.scale = Vector2.ONE
 		ui_root.pivot_offset = get_viewport().get_visible_rect().size * 0.5
-		for control in [panel, preview_frame, preview_container, hud_panel, boss_panel, hint, achievement_popup]:
+		for control in [panel, preview_frame, hud_panel, boss_panel, hint, achievement_popup]:
 			if is_instance_valid(control):
 				fit_ui_control(control, float(settings["ui_scale"]))
 	var master := AudioServer.get_bus_index("Master")
@@ -1238,17 +1313,25 @@ func apply_settings() -> void:
 	if is_instance_valid(attack_sfx_player): attack_sfx_player.volume_db = -12.0
 
 func fit_ui_control(control: Control, requested_scale: float) -> void:
-	var rect := control.get_global_rect()
-	if rect.size.x <= 0.0 or rect.size.y <= 0.0: return
+	# Use the unscaled layout size so repeated slider changes never compound.
+	var layout_size := control.size
+	if layout_size.x <= 0.0 or layout_size.y <= 0.0: return
 	var viewport_size := get_viewport().get_visible_rect().size
-	var center := rect.position + rect.size * 0.5
-	var room_x := minf(center.x, viewport_size.x - center.x) * 2.0
-	var room_y := minf(center.y, viewport_size.y - center.y) * 2.0
-	var fit_x := room_x / rect.size.x if rect.size.x > 0 else 1.0
-	var fit_y := room_y / rect.size.y if rect.size.y > 0 else 1.0
+	var bounds := Rect2(Vector2(12, 12), viewport_size - Vector2(24, 24))
+	if screen in ["character", "inventory"]:
+		if control == panel:
+			bounds.size.x = viewport_size.x * 0.5 - 24.0
+		elif control == preview_frame:
+			bounds.position.x = viewport_size.x * 0.5 + 12.0
+			bounds.size.x = viewport_size.x * 0.5 - 24.0
+	var center := control.position + layout_size * 0.5
+	var room_x := maxf(0.0, minf(center.x - bounds.position.x, bounds.end.x - center.x) * 2.0)
+	var room_y := maxf(0.0, minf(center.y - bounds.position.y, bounds.end.y - center.y) * 2.0)
+	var fit_x := room_x / layout_size.x
+	var fit_y := room_y / layout_size.y
 	var safe_scale := minf(requested_scale, minf(fit_x, fit_y))
-	control.pivot_offset = control.size * 0.5
-	control.scale = Vector2.ONE * maxf(0.55, safe_scale)
+	control.pivot_offset = layout_size * 0.5
+	control.scale = Vector2.ONE * maxf(0.1, safe_scale)
 
 func on_volume_changed(value: float) -> void:
 	settings["volume"] = value
@@ -1305,8 +1388,18 @@ func play_random_attack_sound() -> void:
 	attack_sfx_player.play()
 
 func open_level_up_choice() -> void:
-	if pending_level_choices <= 0:
-		return
+	# Endless runs can exhaust the finite upgrade pool. Convert surplus levels
+	# to a small heal so the choice screen never blocks the run.
+	while pending_level_choices > 0:
+		var available := false
+		for card in get_level_upgrade_pool():
+			if int(run_upgrade_ranks.get(String(card.id), 0)) < int(card.max_rank):
+				available = true
+				break
+		if available: break
+		player_health = mini(player_max_health, player_health + 20)
+		pending_level_choices -= 1
+	if pending_level_choices <= 0: return
 	level_choice_open = true
 	level_up_overlay.visible = true
 	populate_level_up_choices()
@@ -1321,24 +1414,20 @@ func close_level_up_choice(upgrade_id: String) -> void:
 			call_deferred("open_level_up_choice")
 
 func get_level_upgrade_pool() -> Array[Dictionary]:
-	var pool: Array[Dictionary] = [
-		{"id": "thick_hide", "title": "ПЛОТНАЯ ШКУРА", "icon": "✚", "description": "+1 к максимальному здоровью и сразу +1 HP.", "max_rank": 3},
-		{"id": "field_patch", "title": "ПОЛЕВАЯ ПЕРЕВЯЗКА", "icon": "+", "description": "Восстанавливает 1 HP прямо сейчас.", "max_rank": 5},
-		{"id": "quick_step", "title": "РЫВКОВАЯ ПОХОДКА", "icon": "➤", "description": "Перезарядка рывка короче на 10%.", "max_rank": 2},
-		{"id": "quick_hands", "title": "БЫСТРЫЕ РЕФЛЕКСЫ", "icon": "✦", "description": "Цикл атаки короче на 8%; урон не меняется.", "max_rank": 3}
-	]
-	if selected_character == "zombie":
-		pool.append_array([
-			{"id": "wide_sweep", "title": "ШИРОКИЙ ЗАМAХ", "icon": "╱", "description": "Объём когтей и их вылет вперед увеличиваются на 10%.", "max_rank": 3},
-			{"id": "rot_burst", "title": "ГНИЛОЙ ВСПЛЕСК", "icon": "✹", "description": "Каждые 5 попаданий когтем наносят 1 урон соседним врагам. Ранг сокращает интервал.", "max_rank": 3},
-			{"id": "brutal_momentum", "title": "ТЯЖЁЛЫЙ ИМПУЛЬС", "icon": "↗", "description": "Отталкивание от попаданий сильнее на 20%.", "max_rank": 3}
-		])
-	else:
-		pool.append_array([
-			{"id": "echo_swarm", "title": "ЭХО СТАИ", "icon": "✦", "description": "+10 процентных пунктов к шансу выпустить вторую летучую мышь.", "max_rank": 3},
-			{"id": "broad_wings", "title": "ШИРОКИЕ КРЫЛЬЯ", "icon": "◇", "description": "Коллизия летучей мыши-снаряда увеличивается на 10%.", "max_rank": 3},
-			{"id": "long_flight", "title": "ДОЛГИЙ ПОЛЁТ", "icon": "➤", "description": "Снаряд летит на 15% дольше и дальше.", "max_rank": 3}
-		])
+	var pool: Array[Dictionary] = []
+	for key in Balance.AFFIXES:
+		var data: Dictionary = Balance.AFFIXES[key]
+		if not is_balance_affix_unlocked(String(key), selected_character): continue
+		if int(data["tier"]) == 2 and character_level < 5: continue
+		if data.get("tags", []).has("melee") and selected_character != "zombie": continue
+		if data.get("tags", []).has("projectile") and selected_character != "bat": continue
+		var value := (float(data["min"]) + float(data["max"])) * 0.5
+		if String(data["stat"]) in ["health", "armor", "life_on_kill"] or (String(data["stat"]) == "damage" and String(data["type"]) == "flat"):
+			value = roundf(value)
+		pool.append({"id": String(key), "title": String(data["name"]).to_upper(), "icon": "✦" if String(data["type"]) != "trigger" else "✹", "description": Balance.describe(data, value), "max_rank": 1 if String(data["type"]) == "more" else 3, "value": value})
+	pool.append({"id": "field_patch", "title": "ПОЛЕВАЯ ПЕРЕВЯЗКА", "icon": "+", "description": "Восстанавливает 25 HP.", "max_rank": 5, "value": 25.0})
+	pool.append({"id": "quick_hands", "title": "БЫСТРЫЕ РЕФЛЕКСЫ", "icon": "✦", "description": "+8% к скорости атак.", "max_rank": 3, "value": 0.08})
+	pool.append({"id": "quick_step", "title": "РЫВКОВАЯ ПОХОДКА", "icon": "➤", "description": "+12% к скорости восстановления рывка.", "max_rank": 3, "value": 0.12})
 	return pool
 
 func populate_level_up_choices() -> void:
@@ -1354,14 +1443,15 @@ func populate_level_up_choices() -> void:
 	for card in get_level_upgrade_pool():
 		if int(run_upgrade_ranks.get(String(card.id), 0)) < int(card.max_rank):
 			available.append(card)
-	var guaranteed_id := "rot_burst" if selected_character == "zombie" else "echo_swarm"
 	var offered: Array[Dictionary] = []
-	if character_level == 2 and int(run_upgrade_ranks.get(guaranteed_id, 0)) == 0:
-		for card in available:
-			if String(card.id) == guaranteed_id:
-				offered.append(card)
-				available.erase(card)
-				break
+	if character_level == 2:
+		# The first choice introduces the three distinct build directions.
+		for wanted in ["precision", "venomous", "blast_seed"]:
+			for card in available:
+				if String(card.id) == wanted:
+					offered.append(card)
+					available.erase(card)
+					break
 	available.shuffle()
 	for card in available:
 		if offered.size() >= 3:
@@ -1389,35 +1479,18 @@ func apply_level_upgrade(upgrade_id: String) -> void:
 		if String(card.id) == upgrade_id:
 			card_data = card
 			break
-	if card_data.is_empty():
-		return
+	if card_data.is_empty(): return
 	var rank := int(run_upgrade_ranks.get(upgrade_id, 0))
-	if rank >= int(card_data.max_rank):
-		return
+	if rank >= int(card_data.max_rank): return
 	run_upgrade_ranks[upgrade_id] = rank + 1
-	match upgrade_id:
-		"thick_hide":
-			player_max_health += 1
-			player_health = mini(player_max_health, player_health + 1)
-		"field_patch":
-			player_health = mini(player_max_health, player_health + 1)
-		"quick_step":
-			run_dash_cooldown_multiplier *= 0.90
-		"quick_hands":
-			run_attack_rate_multiplier = minf(1.26, run_attack_rate_multiplier * 1.08)
-		"wide_sweep":
-			run_claw_reach_bonus += 0.10
-			refresh_run_attack_shapes()
-		"rot_burst":
-			zombie_hits_since_burst = 0
-		"brutal_momentum":
-			run_knockback_multiplier *= 1.20
-		"echo_swarm":
-			run_echo_bonus += 0.10
-		"broad_wings":
-			run_projectile_radius_bonus += 0.10
-		"long_flight":
-			run_projectile_life_bonus += 0.15
+	if upgrade_id == "field_patch":
+		player_health = mini(player_max_health, player_health + 25)
+	elif upgrade_id == "quick_hands":
+		run_attack_rate_multiplier = minf(2.0, run_attack_rate_multiplier * 1.08)
+	elif upgrade_id == "quick_step":
+		add_combat_modifier({"id": "quick_step", "stat": "cooldown", "type": "increased", "value": 0.12, "tags": []})
+	else:
+		add_combat_modifier(Balance.modifier_from_affix(upgrade_id, float(card_data.value)))
 	update_hud()
 
 func refresh_run_attack_shapes() -> void:
@@ -1440,6 +1513,7 @@ func show_screen(which: String) -> void:
 		child.queue_free()
 	content.custom_minimum_size = Vector2.ZERO
 	content.alignment = BoxContainer.ALIGNMENT_CENTER
+	content.add_theme_constant_override("separation", 14)
 	panel.scale = Vector2.ONE
 	panel.visible = which != "game"
 	var developer_shows_run := which == "developer" and developer_return_screen in ["game", "pause"]
@@ -1450,7 +1524,7 @@ func show_screen(which: String) -> void:
 	var existing_inventory_slots := preview_frame.get_node_or_null("InventorySlotsGroup") as Control
 	if existing_inventory_slots != null:
 		existing_inventory_slots.visible = which == "inventory"
-	hint.visible = which != "talents"
+	hint.visible = which in ["game", "developer", "debug_start"]
 	if which != "game":
 		orbiting_camera = false
 	var view_size: Vector2 = get_viewport().get_visible_rect().size
@@ -1460,6 +1534,10 @@ func show_screen(which: String) -> void:
 	player.visible = false
 	screen_art.visible = false
 	match which:
+		"checkpoint", "debug_start":
+			screen_art.texture = load("res://assets/title_art.svg")
+			screen_art.visible = true
+			configure_panel(Vector2(32, 54), Vector2(minf(520.0, view_size.x - 64.0), minf(520.0, view_size.y - 108.0)))
 		"menu":
 			screen_art.texture = load("res://assets/title_art.svg")
 			screen_art.visible = true
@@ -1470,22 +1548,20 @@ func show_screen(which: String) -> void:
 			configure_panel(Vector2(32, 54), main_panel_size)
 			preview_frame.position = Vector2(view_size.x * 0.57, 48)
 			preview_frame.size = Vector2(view_size.x * 0.40, view_size.y - 96.0)
-			preview_container.position = preview_frame.position
-			preview_container.size = preview_frame.size
-			preview_viewport.size = Vector2i(int(preview_frame.size.x), int(preview_frame.size.y))
+			preview_container.position = Vector2(12, 40)
+			preview_container.size = preview_frame.size - Vector2(24, 80)
 			preview_drag_hint.position = Vector2(24, preview_frame.size.y - 34)
 			preview_drag_hint.size = Vector2(preview_frame.size.x - 48, 20)
 			update_character_preview()
 		"inventory":
-			screen_art.texture = load("res://assets/character_select.svg")
+			screen_art.texture = load("res://assets/inventory_background.svg")
 			screen_art.visible = true
 			var inventory_panel_size := Vector2(minf(560.0, view_size.x * 0.45), minf(620.0, view_size.y - 108.0))
 			configure_panel(Vector2(32, 54), inventory_panel_size)
 			preview_frame.position = Vector2(view_size.x * 0.52, 48)
 			preview_frame.size = Vector2(view_size.x * 0.46, view_size.y - 96.0)
-			preview_container.position = preview_frame.position + Vector2(12, 40)
+			preview_container.position = Vector2(12, 40)
 			preview_container.size = Vector2(preview_frame.size.x - 24, preview_frame.size.y - 190)
-			preview_viewport.size = Vector2i(maxi(1, int(preview_container.size.x)), maxi(1, int(preview_container.size.y)))
 			preview_drag_hint.position = Vector2(24, preview_frame.size.y - 30)
 			preview_drag_hint.size = Vector2(preview_frame.size.x - 48, 18)
 			build_inventory_preview_slots()
@@ -1494,13 +1570,21 @@ func show_screen(which: String) -> void:
 			configure_panel(Vector2(view_size.x * 0.48, 34), Vector2(view_size.x * 0.50, minf(600.0, view_size.y - 68.0)))
 			set_map_preview(selected_map)
 		"achievements":
-			screen_art.texture = load("res://assets/title_art.svg")
+			screen_art.texture = load("res://assets/achievements_background.svg")
 			screen_art.visible = true
 			var panel_size := Vector2(minf(495.0, view_size.x * 0.45), minf(490.0, view_size.y - 100.0))
 			configure_panel(Vector2(view_size.x - panel_size.x - 32, 50), panel_size)
+		"gems":
+			screen_art.texture = load("res://assets/inventory_background.svg")
+			screen_art.visible = true
+			configure_panel(Vector2(32, 54), Vector2(minf(560.0, view_size.x - 64.0), minf(620.0, view_size.y - 108.0)))
 		"talents":
+			screen_art.texture = load("res://assets/talents_background.svg")
+			screen_art.visible = true
 			configure_panel(Vector2(32, 24), Vector2(view_size.x - 64.0, view_size.y - 48.0))
 		"settings":
+			screen_art.texture = load("res://assets/settings_background.svg")
+			screen_art.visible = true
 			configure_panel(Vector2(32, 54), Vector2(minf(520.0, view_size.x - 64.0), minf(560.0, view_size.y - 108.0)))
 		"game":
 			screen_art.visible = false
@@ -1541,7 +1625,7 @@ func show_screen(which: String) -> void:
 			add_button("Начать игру", func(): show_screen("character"))
 			add_button("Достижения", func(): show_screen("achievements"))
 			add_button("Древо талантов", func(): show_talent_tree(selected_character))
-			add_button("Инвентарь", func(): show_screen("inventory"))
+			add_button("Инвентарь", func(): open_inventory())
 			add_button("Настройки", func(): open_settings_from("menu"))
 			add_button("Выход", func(): get_tree().quit())
 			hint.text = ""
@@ -1569,18 +1653,22 @@ func show_screen(which: String) -> void:
 			help_toggle.toggled.connect(on_help_toggled)
 			content.add_child(help_toggle)
 			add_spacer(8)
+			add_label("Изменения сохраняются автоматически.", 13, Color("aeb6a7"))
 			add_button("Назад", func(): return_from_settings())
 			hint.text = "Изменения сохраняются автоматически."
+		"gems":
+			build_gem_inventory()
 		"talents":
 			build_talent_tree_screen(view_size)
 		"pause":
 			add_title("ПАУЗА", 30)
 			add_label("Игра приостановлена", 15, Color("b7c0c2"))
+			add_label("Крит %.0f%% · Броня %.0f%%" % [100.0 * minf(Balance.MAX_CRIT_CHANCE, Balance.stat_value(Balance.BASE_CRIT_CHANCE, "crit_chance", run_combat_modifiers)), 100.0 * Balance.armor_reduction(run_armor)], 14, Color("d5c293"))
 			add_spacer(12)
 			add_button("Продолжить", func(): show_screen("game"))
 			add_button("Настройки", func(): open_settings_from("pause"))
 			add_button("Сдаться и сохранить мета-опыт", func(): finish_run(false))
-			add_button("В главное меню", func(): show_screen("menu"))
+			add_button("В главное меню · сохранить 50% добычи" if swarm_active else "В главное меню", func(): leave_run_to_menu())
 			hint.text = ""
 		"developer":
 			build_developer_screen()
@@ -1612,7 +1700,22 @@ func show_screen(which: String) -> void:
 			bat_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			bat_picker.disabled = not bool(profile["bat_unlocked"])
 			bat_picker.add_theme_stylebox_override("normal", button_style(Color("414b35") if selected_character == "bat" else Color("29362f")))
+			# Keep navigation visible even when item descriptions grow.
+			var outer_content := content
+			outer_content.alignment = BoxContainer.ALIGNMENT_BEGIN
+			outer_content.add_theme_constant_override("separation", 8)
+			var inventory_body := ScrollContainer.new()
+			inventory_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			inventory_body.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			outer_content.add_child(inventory_body)
+			var inventory_content := VBoxContainer.new()
+			inventory_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			inventory_content.add_theme_constant_override("separation", 8)
+			inventory_body.add_child(inventory_content)
+			content = inventory_content
 			build_personal_weapon_inventory(selected_character)
+			content = outer_content
+			add_button("Гемы · %d" % profile["gem_inventory"].size(), func(): show_screen("gems"))
 			add_button("Назад", func(): show_screen("menu"))
 			hint.text = "Оружие и его варианты хранятся отдельно для каждого героя."
 		"map":
@@ -1641,16 +1744,39 @@ func show_screen(which: String) -> void:
 			else:
 				var locked := add_button("Награда: Летучая мышь", func(): pass)
 				locked.disabled = true
+			add_label("Награда откроется после 30 побед и принятия здесь.", 13, Color("aeb6a7"))
 			add_spacer(8)
 			add_button("Назад", func(): show_screen("menu"))
 			hint.text = "Награда откроется после 30 побед и принятия здесь."
 		"game":
 			var attack_hint := "Мышь выпускает снаряды при приближении врага" if selected_character == "bat" else "Зомби автоматически бьёт врага когтями вблизи"
 			hint.text = "WASD / стрелки — движение     Пробел — рывок     ПКМ + тяни мышь — камера     " + attack_hint + "     Esc — меню" if bool(settings["show_help"]) else ""
+		"debug_start":
+			build_debug_start_screen()
+		"checkpoint":
+			add_title("РУБЕЖ ПРОЙДЕН", 28)
+			add_label("Волна %d · добыча в пути: %d" % [current_round - 1, pending_swarm_loot.size() + pending_swarm_gems.size()], 16, Color("d5c293"))
+			add_label("Выйди и сохрани добычу или продолжи. При гибели сохраняется половина предметов.", 14, Color("c4c9bd"))
+			add_spacer(10)
+			add_button("Забрать добычу и выйти", func(): bank_swarm_loot(1.0); save_profile(); show_screen("menu"))
+			add_button("Продолжить SWARM", func(): continue_swarm(false))
+			var curse := add_button("Продолжить с проклятием", func(): continue_swarm(true))
+			curse.tooltip_text = "Враги быстрее на 20%, шанс добычи выше на 15 п.п."
+			curse.disabled = run_curses >= 3
+			hint.text = ""
 		"victory":
+			screen_art.texture = load("res://assets/title_art.svg")
+			screen_art.visible = true
 			configure_panel(Vector2(32, 54), main_panel_size)
-			add_title("ВЫ ПРОШЛИ УРОВЕНЬ", 30)
-			add_label("Королевский вепрь повержен.", 17, Color("d5c293"))
+			add_title("ПОБЕДА", 32)
+			add_label("Босс повержен", 17, Color("d5c293"))
+			add_spacer(10)
+			add_label("Урон · %d    Убито · %d" % [run_damage_dealt, run_enemies_killed], 17, Color("e4e6d9"))
+			add_label("Опыт · %d    Уровень · %d" % [run_xp_collected, character_level], 17, Color("79baff"))
+			add_label("Мета-опыт · +%d    Время · %d:%02d" % [run_meta_xp_earned, int(run_elapsed) / 60, int(run_elapsed) % 60], 15, Color("d5c293"))
+			add_spacer(12)
+			add_button("Продолжить · SWARM", func(): start_swarm())
+			add_button("В главное меню", func(): show_screen("menu"))
 			hint.text = ""
 		"defeat":
 			screen_art.texture = load("res://assets/defeat_art.svg")
@@ -1658,6 +1784,7 @@ func show_screen(which: String) -> void:
 			configure_panel(Vector2(32, 54), main_panel_size)
 			add_title("ГЕРОЙ ПАЛ", 30)
 			add_label("Мета-опыт этого забега сохранён: +%d" % run_meta_xp_earned, 16, Color("d5c293"))
+			if swarm_active: add_label("Сохранено предметов SWARM: %d" % checkpoint_loot_count, 15, Color("d5c293"))
 			add_label("Попробуй пройти арену ещё раз.", 14, Color("c4c9bd"))
 			add_spacer(10)
 			add_button("В главное меню", func(): show_screen("menu"))
@@ -1708,38 +1835,75 @@ func build_developer_screen() -> void:
 	add_button("Добавить крестьянина с рогаткой", func(): debug_spawn_peasant(true))
 	add_button("Добавить собаку", func(): debug_spawn_dog())
 	add_button("Добавить королевского вепря", func(): debug_spawn_boss())
+	add_button("Тест волны и сборки", func(): show_screen("debug_start"))
 	var invulnerability_toggle := CheckButton.new()
 	invulnerability_toggle.text = "Неуязвимость героя"
 	invulnerability_toggle.button_pressed = invulnerable
 	invulnerability_toggle.toggled.connect(func(enabled: bool): invulnerable = enabled)
 	content.add_child(invulnerability_toggle)
 	var level_button := add_button("Дать уровень в забеге", func(): debug_grant_level())
-	level_button.disabled = current_round < 1 or current_round > 4
+	level_button.disabled = current_round < 1
 	add_button("Закрыть · F1", func(): close_developer_window())
 	hint.text = "Спавн противников и уровни доступны только во время активного забега." if current_round < 1 else "Враги появятся за пределами арены. F1 вернёт тебя туда, откуда открыто окно."
+
+func build_debug_start_screen() -> void:
+	add_title("ТЕСТ ЗАБЕГА", 25)
+	var wave_picker := SpinBox.new()
+	wave_picker.min_value = 1
+	wave_picker.max_value = 100
+	wave_picker.value = debug_wave
+	wave_picker.prefix = "Волна "
+	wave_picker.value_changed.connect(func(value: float): debug_wave = int(value))
+	content.add_child(wave_picker)
+	var build_picker := OptionButton.new()
+	for build in ["crit", "poison", "explosion"]:
+		build_picker.add_item({"crit": "Криты", "poison": "Яд", "explosion": "Взрывы"}[build])
+	build_picker.select(["crit", "poison", "explosion"].find(debug_build))
+	build_picker.item_selected.connect(func(index: int): debug_build = ["crit", "poison", "explosion"][index])
+	content.add_child(build_picker)
+	add_button("Начать тест выбранной волны", func(): debug_start_wave())
+	add_button("Назад", func(): show_screen("developer"))
+	hint.text = "Тест запускает новый забег с выбранным героем и картой."
+
+func debug_start_wave() -> void:
+	show_screen("game")
+	enter_arena()
+	debug_run = true
+	current_round = debug_wave
+	round_elapsed = 0.0
+	if debug_wave >= 5:
+		swarm_active = true
+		swarm_elapsed = float(debug_wave - 5) * 60.0
+	else:
+		swarm_active = false
+	var builds := {"crit": ["precision", "precision", "critical_force"], "poison": ["venomous", "venomous", "septic"], "explosion": ["blast_seed", "wide_impact", "volatile"]}
+	for id in builds[debug_build]:
+		var data: Dictionary = Balance.AFFIXES[id]
+		add_combat_modifier(Balance.modifier_from_affix(id, (float(data["min"]) + float(data["max"])) * 0.5))
+	if current_round == 4 or (swarm_active and (current_round - 4) % 5 == 0):
+		spawn_boss()
 
 func debug_spawn_boss() -> void:
 	if is_instance_valid(boss):
 		return
-	if current_round < 1 or current_round > 4:
-		return
-	current_round = 4
+	if current_round < 1: return
+	if not swarm_active: current_round = 4
 	spawn_boss()
 
 func debug_spawn_peasant(use_slingshot: bool) -> void:
-	if current_round < 1 or current_round > 4:
+	if current_round < 1:
 		hint.text = "Сначала начни забег, затем нажми F1 на карте."
 		return
 	spawn_peasant(use_slingshot, true)
 
 func debug_spawn_dog() -> void:
-	if current_round < 1 or current_round > 4:
+	if current_round < 1:
 		hint.text = "Сначала начни забег, затем нажми F1 на карте."
 		return
 	spawn_dog(true)
 
 func debug_grant_level() -> void:
-	if current_round < 1 or current_round > 4:
+	if current_round < 1:
 		return
 	var needed := maxi(1, experience_to_next_level - experience)
 	close_developer_window()
@@ -1861,40 +2025,27 @@ func enemy_count_multiplier() -> float:
 		"torment": return 2.5
 		_: return 1.0
 
+func balance_wave() -> int:
+	return maxi(1, current_round)
+
 func enemy_health_multiplier() -> float:
-	match selected_difficulty:
-		"hard": return 1.35
-		"impossible": return 1.75
-		"torment": return 2.25
-		_: return 1.0
+	return Balance.wave_hp(balance_wave(), difficulty_rank())
 
 func enemy_speed_multiplier() -> float:
-	match selected_difficulty:
-		"hard": return 1.20
-		"impossible": return 1.40
-		"torment": return 1.60
-		_: return 1.0
+	var base := [1.0, 1.20, 1.40, 1.60]
+	return float(base[difficulty_rank()]) * (1.0 + minf(2.0, 0.035 * swarm_tier())) * (1.0 + 0.20 * run_curses)
 
 func scaled_enemy_health(base_health: int) -> int:
-	return maxi(1, ceili(float(base_health) * enemy_health_multiplier()))
+	return maxi(1, roundi(float(base_health * Balance.HEALTH_SCALE) * enemy_health_multiplier()))
 
 func scaled_enemy_damage(base_damage: int) -> int:
-	return base_damage + difficulty_rank()
+	return maxi(1, roundi(float(base_damage * Balance.HEALTH_SCALE) * Balance.wave_damage(balance_wave(), difficulty_rank())))
 
 func rare_enemy_spawn_chances() -> Vector2:
-	# x = super rare, y = rare miniboss. Keep today's rates on Torment and
-	# progressively thin them out on the lower difficulties.
-	match selected_difficulty:
-		"hard": return Vector2(0.025, 0.075)
-		"impossible": return Vector2(0.05, 0.15)
-		"torment": return Vector2(0.10, 0.30)
-		_: return Vector2(0.01, 0.04)
-
-func round_enemy_quota(round_number: int) -> int:
-	if round_number < 1 or round_number > 3:
-		return 0
-	var base_quotas := [0, 20, 3, 30]
-	return ceili(float(base_quotas[round_number]) * enemy_count_multiplier())
+	var base := [Vector2(0.01, 0.04), Vector2(0.025, 0.075), Vector2(0.05, 0.15), Vector2(0.10, 0.30)]
+	var chance: Vector2 = base[difficulty_rank()]
+	var depth := minf(0.12, float(maxi(0, balance_wave() - 1)) * 0.004)
+	return Vector2(minf(0.22, chance.x + depth * 0.25), minf(0.55, chance.y + depth * 0.75))
 
 func select_character(character_id: String) -> void:
 	if character_id == "bat" and not bool(profile["bat_unlocked"]):
@@ -1903,10 +2054,47 @@ func select_character(character_id: String) -> void:
 	set_character_visuals()
 	show_screen("character")
 
+func build_gem_inventory() -> void:
+	add_title("ГЕМЫ", 26)
+	add_label("Общие для героев. Вставляются в открытые гнёзда древа.", 14, Color("aeb6a7"))
+	add_label("Шанс при убийстве · обычный 1,5% · мини-босс 10% · сверхредкий 20% · босс 45%", 12, Color("aeb6a7"))
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 260
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	if profile["gem_inventory"].is_empty():
+		var empty := Label.new()
+		empty.text = "Гемов пока нет. Они выпадают в забегах."
+		list.add_child(empty)
+	for gem in profile["gem_inventory"]:
+		var label := Label.new()
+		var lines: PackedStringArray = []
+		for mod in gem["mods"]:
+			lines.append(Balance.describe(mod, float(mod.get("value", 0.0))))
+		var state := " · В гнезде" if Gems.used_by(profile["tree_sockets"], String(gem["uid"])) else ""
+		label.text = "%s · %s%s\n%s" % [String(gem["name"]), String(Gems.RARITY_NAMES[gem["rarity"]]), state, "\n".join(lines)]
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.add_theme_color_override("font_color", Color("d5c293"))
+		list.add_child(label)
+		var separator := HSeparator.new()
+		list.add_child(separator)
+	add_button("Назад", func(): show_screen("inventory"))
+	hint.text = ""
+
+func open_inventory() -> void:
+	inventory_scroll_position = 0
+	inventory_selected_uid = get_equipped_weapon_uid(selected_character)
+	show_screen("inventory")
+
 func select_inventory_character(character_id: String) -> void:
 	if character_id == "bat" and not bool(profile["bat_unlocked"]):
 		return
 	selected_character = character_id
+	inventory_scroll_position = 0
+	inventory_selected_uid = get_equipped_weapon_uid(character_id)
 	set_character_visuals()
 	show_screen("inventory")
 
@@ -1955,26 +2143,103 @@ func load_profile() -> void:
 		profile["bat_weapon_collection"] = sanitize_weapon_collection(bat_weapons, "bat")
 		profile["zombie_equipped_weapon"] = String(parsed.get("zombie_equipped_weapon", ""))
 		profile["bat_equipped_weapon"] = String(parsed.get("bat_equipped_weapon", ""))
-		if not profile["zombie_weapon_collection"].has(profile["zombie_equipped_weapon"]):
-			profile["zombie_equipped_weapon"] = ""
-		if not profile["bat_weapon_collection"].has(profile["bat_equipped_weapon"]):
-			profile["bat_equipped_weapon"] = ""
-		profile["talent_schema"] = 1
+		profile["zombie_equipped_weapon"] = migrate_equipped_weapon("zombie", String(profile["zombie_equipped_weapon"]))
+		profile["bat_equipped_weapon"] = migrate_equipped_weapon("bat", String(profile["bat_equipped_weapon"]))
+		var migrated := TreeProfile.migrate(parsed)
+		for key in ["tree_schema", "tree_allocations", "tree_sockets", "gem_inventory"]:
+			profile[key] = migrated[key]
+		for hero in ["zombie", "bat"]:
+			profile[hero + "_meta_xp"] = int(profile[hero + "_meta_xp"]) + int(migrated["refund"][hero])
+			profile[hero + "_talents"] = []
+		profile["talent_schema"] = 2
 		save_profile()
+
+func item_affix_data(id: String) -> Dictionary:
+	return Balance.AFFIXES.get(id, WEAPON_AFFIXES.get(id, {}))
+
+func roll_weapon_instance(base_id: String, uid: String = "", previous: Dictionary = {}, item_level: int = 1) -> Dictionary:
+	var base: Dictionary = WEAPON_DATA[base_id]
+	var rarity := String(base["rarity"])
+	var tier := 0 if rarity == "common" else (1 if rarity == "rare" else 2)
+	var character_id := String(base["character"])
+	var affixes: Array = []
+	var used: Array = []
+	for slot in range(tier + 1):
+		var wanted_tier := mini(slot, clampi(item_level - 1, 0, 2))
+		var pool: Array[String] = []
+		for key in Balance.AFFIXES:
+			var data: Dictionary = Balance.AFFIXES[key]
+			if int(data["tier"]) == wanted_tier and not used.has(key) and is_affix_compatible(String(key), character_id):
+				pool.append(String(key))
+		if pool.is_empty(): continue
+		var previous_affixes: Array = previous.get("affixes", [])
+		if pool.size() > 1 and slot < previous_affixes.size():
+			pool.erase(String(previous_affixes[slot].get("id", "")))
+		var key := pool[round_rng.randi_range(0, pool.size() - 1)]
+		var data: Dictionary = Balance.AFFIXES[key]
+		var value := round_rng.randf_range(float(data["min"]), float(data["max"]))
+		if String(data["stat"]) in ["health", "armor", "life_on_kill"] or (String(data["stat"]) == "damage" and String(data["type"]) == "flat"):
+			value = roundf(value)
+		else: value = snappedf(value, 0.01)
+		affixes.append({"id": key, "value": value})
+		used.append(key)
+	var passive_pool: Array[String] = []
+	for key in WEAPON_PASSIVES:
+		var data: Dictionary = WEAPON_PASSIVES[key]
+		if int(data["tier"]) == tier and String(data.get("character", character_id)) == character_id:
+			passive_pool.append(String(key))
+	if passive_pool.size() > 1: passive_pool.erase(String(previous.get("passive", "")))
+	var passive := passive_pool[round_rng.randi_range(0, passive_pool.size() - 1)] if not passive_pool.is_empty() else "siphon"
+	if uid.is_empty():
+		weapon_uid_counter += 1
+		uid = "%s_%s_%s" % [Time.get_ticks_usec(), round_rng.randi(), weapon_uid_counter]
+	return {"uid": uid, "base_id": base_id, "item_level": item_level, "affixes": affixes, "passive": passive}
 
 func sanitize_weapon_collection(items: Array, character_id: String) -> Array:
 	var cleaned: Array = []
-	for item in items:
-		var weapon_id := String(item)
-		if WEAPON_DATA.has(weapon_id) and String(WEAPON_DATA[weapon_id].character) == character_id and not cleaned.has(weapon_id):
-			cleaned.append(weapon_id)
+	var seen: Array = []
+	for index in range(items.size()):
+		var item = items[index]
+		var base_id := String(item.get("base_id", "")) if item is Dictionary else String(item)
+		if not WEAPON_DATA.has(base_id) or String(WEAPON_DATA[base_id]["character"]) != character_id: continue
+		if item is Dictionary:
+			var uid := String(item.get("uid", ""))
+			if uid.is_empty() or seen.has(uid): continue
+			var valid_affixes: Array = []
+			var raw_affixes = item.get("affixes", [])
+			if raw_affixes is Array:
+				for affix in raw_affixes:
+					if affix is Dictionary and not item_affix_data(String(affix.get("id", ""))).is_empty():
+						valid_affixes.append({"id": String(affix["id"]), "value": float(affix.get("value", 0.0))})
+			var passive := String(item.get("passive", ""))
+			if not WEAPON_PASSIVES.has(passive): passive = "siphon"
+			cleaned.append({"uid": uid, "base_id": base_id, "item_level": maxi(1, int(item.get("item_level", 1))), "affixes": valid_affixes, "passive": passive})
+			seen.append(uid)
+		else:
+			var uid := "legacy_%s_%d" % [character_id, index]
+			cleaned.append(roll_weapon_instance(base_id, uid))
+			seen.append(uid)
 	return cleaned
 
 func get_weapon_collection(character_id: String) -> Array:
 	return profile["zombie_weapon_collection"] if character_id == "zombie" else profile["bat_weapon_collection"]
 
-func get_equipped_weapon_id(character_id: String) -> String:
+func find_weapon_instance(character_id: String, uid: String) -> Dictionary:
+	for item in get_weapon_collection(character_id):
+		if item is Dictionary and String(item.get("uid", "")) == uid: return item
+	return {}
+
+func get_equipped_weapon_uid(character_id: String) -> String:
 	return String(profile["zombie_equipped_weapon"] if character_id == "zombie" else profile["bat_equipped_weapon"])
+
+func get_equipped_weapon_id(character_id: String) -> String:
+	return String(find_weapon_instance(character_id, get_equipped_weapon_uid(character_id)).get("base_id", ""))
+
+func migrate_equipped_weapon(character_id: String, old_id: String) -> String:
+	if not find_weapon_instance(character_id, old_id).is_empty(): return old_id
+	for item in get_weapon_collection(character_id):
+		if String(item["base_id"]) == old_id: return String(item["uid"])
+	return ""
 
 func weapon_ids_for_character(character_id: String) -> Array[String]:
 	var result: Array[String] = []
@@ -1991,20 +2256,20 @@ func get_weapon_display_name(weapon_id: String, include_rarity: bool = true) -> 
 		return String(weapon.name)
 	return "%s · %s" % [String(WEAPON_RARITY_NAMES[weapon.rarity]), String(weapon.name)]
 
-func equip_character_weapon(character_id: String, weapon_id: String) -> void:
-	if character_id != "zombie" and character_id != "bat":
-		return
-	if not weapon_id.is_empty():
-		if not WEAPON_DATA.has(weapon_id) or String(WEAPON_DATA[weapon_id].character) != character_id or not get_weapon_collection(character_id).has(weapon_id):
-			return
+func equip_character_weapon(character_id: String, uid: String) -> void:
+	if character_id not in ["zombie", "bat"]: return
+	if not uid.is_empty() and find_weapon_instance(character_id, uid).is_empty(): return
 	var equipped_key := "zombie_equipped_weapon" if character_id == "zombie" else "bat_equipped_weapon"
-	profile[equipped_key] = weapon_id
+	profile[equipped_key] = uid
+	inventory_selected_uid = uid
 	save_profile()
 	apply_equipped_weapon_visuals(zombie_visual, "zombie")
 	apply_equipped_weapon_visuals(bat_visual, "bat")
 	show_screen("inventory")
 
 func save_profile() -> void:
+	profile_save_pending = false
+	profile_save_clock = 0.0
 	var file := FileAccess.open("user://forest_profile.json", FileAccess.WRITE)
 	if file != null:
 		file.store_string(JSON.stringify(profile))
@@ -2014,9 +2279,9 @@ func award_meta_experience(character_id: String, amount: int) -> void:
 		return
 	var key := "zombie_meta_xp" if character_id == "zombie" else "bat_meta_xp"
 	profile[key] = int(profile[key]) + amount
-	if current_round >= 1 and current_round <= 4:
+	if current_round >= 1 and (current_round <= 4 or swarm_active):
 		run_meta_xp_earned += amount
-	save_profile()
+	profile_save_pending = true
 	if screen == "talents" and talent_tree_character == character_id:
 		show_screen("talents")
 	if screen == "developer":
@@ -2026,399 +2291,99 @@ func show_talent_tree(character_id: String) -> void:
 	talent_tree_character = "bat" if character_id == "bat" else "zombie"
 	show_screen("talents")
 
-func unlock_talent(character_id: String, talent_id: String, cost: int) -> void:
-	var xp_key := "zombie_meta_xp" if character_id == "zombie" else "bat_meta_xp"
-	var talents_key := "zombie_talents" if character_id == "zombie" else "bat_talents"
-	var owned: Array = profile[talents_key]
-	var core_id := "rotting_stamina" if character_id == "zombie" else "echo_followup"
-	if talent_id != core_id and not owned.has(core_id):
-		return
-	if owned.has(talent_id):
-		return
-	if int(profile[xp_key]) < cost:
-		return
-	profile[xp_key] = int(profile[xp_key]) - cost
-	owned.append(talent_id)
-	profile[talents_key] = owned
-	save_profile()
-	show_talent_tree(character_id)
+func build_talent_tree_screen(_view_size: Vector2) -> void:
+	tree_screen = TalentScreen.new()
+	tree_screen.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tree_screen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tree_screen.node_action.connect(handle_tree_node)
+	tree_screen.gem_action.connect(set_socket_gem)
+	tree_screen.back_requested.connect(func(): show_screen("menu"))
+	content.add_child(tree_screen)
+	refresh_tree_screen()
 
-func refund_talent(character_id: String, talent_id: String) -> void:
-	if character_id != "zombie" and character_id != "bat":
+func change_tree_hero(hero: String) -> void:
+	if hero not in ["zombie", "bat"]: return
+	talent_tree_character = hero
+	refresh_tree_screen()
+
+func refresh_tree_screen() -> void:
+	if not is_instance_valid(tree_screen): return
+	var hero := talent_tree_character
+	var gems_for_display: Array = []
+	for gem in profile["gem_inventory"]:
+		var copy: Dictionary = gem.duplicate()
+		copy["in_use"] = Gems.used_by(profile["tree_sockets"], String(gem.get("uid", "")))
+		gems_for_display.append(copy)
+	tree_screen.refresh(hero, profile["tree_allocations"][hero], profile["tree_sockets"][hero], gems_for_display, int(profile[hero + "_meta_xp"]))
+
+func handle_tree_node(id: String, button: int) -> void:
+	if not tree_graph["nodes"].has(id): return
+	if button == MOUSE_BUTTON_LEFT and id in TalentCatalog.STARTS.values():
+		change_tree_hero("zombie" if id == TalentCatalog.STARTS["zombie"] else "bat")
 		return
-	var core_id := "rotting_stamina" if character_id == "zombie" else "echo_followup"
-	var xp_key := "zombie_meta_xp" if character_id == "zombie" else "bat_meta_xp"
-	var talents_key := "zombie_talents" if character_id == "zombie" else "bat_talents"
-	var owned: Array = profile[talents_key]
-	if not owned.has(talent_id):
+	var hero := talent_tree_character
+	var node: Dictionary = tree_graph["nodes"][id]
+	if not TalentCatalog.is_allowed(tree_graph["nodes"], TalentCatalog.STARTS[hero], id):
+		tree_screen.notice("Этот узел доступен другому герою. Нажми на его начало.")
 		return
-	var refund_cost := 0
-	if talent_id == core_id:
-		refund_cost = 100
-		for data in get_meta_talent_data(character_id):
-			var branch_id := String(data.get("id", ""))
-			if owned.has(branch_id):
-				owned.erase(branch_id)
-				refund_cost += int(data.get("cost", 0))
-		owned.erase(core_id)
-	else:
-		for data in get_meta_talent_data(character_id):
-			if String(data.get("id", "")) == talent_id:
-				refund_cost = int(data.get("cost", 0))
-				break
-		if refund_cost <= 0:
+	var owned: Array = profile["tree_allocations"][hero]
+	var start: String = TalentCatalog.STARTS[hero]
+	var xp_key := hero + "_meta_xp"
+	if button == MOUSE_BUTTON_RIGHT:
+		if not TalentCatalog.can_refund(tree_links, start, owned, id):
+			if owned.has(id): tree_screen.notice("Нельзя вернуть узел, пока от него зависят другие открытые узлы.")
 			return
-		owned.erase(talent_id)
-	profile[talents_key] = owned
-	profile[xp_key] = int(profile[xp_key]) + refund_cost
-	save_profile()
-	show_talent_tree(character_id)
-
-func get_talent_refund_value(character_id: String, talent_id: String) -> int:
-	if character_id != "zombie" and character_id != "bat":
-		return 0
-	var core_id := "rotting_stamina" if character_id == "zombie" else "echo_followup"
-	var talents_key := "zombie_talents" if character_id == "zombie" else "bat_talents"
-	var owned: Array = profile[talents_key]
-	if talent_id == core_id:
-		var total := 100
-		for data in get_meta_talent_data(character_id):
-			if owned.has(String(data.get("id", ""))):
-				total += int(data.get("cost", 0))
-		return total if owned.has(core_id) else 0
-	for data in get_meta_talent_data(character_id):
-		if String(data.get("id", "")) == talent_id and owned.has(talent_id):
-			return int(data.get("cost", 0))
-	return 0
-
-func build_talent_tree_screen(view_size: Vector2) -> void:
-	add_title("ДРЕВО ТАЛАНТОВ", 27)
-	var hero_row := HBoxContainer.new()
-	hero_row.add_theme_constant_override("separation", 12)
-	hero_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	content.add_child(hero_row)
-	var zombie_tab := Button.new()
-	zombie_tab.text = "ЗОМБИ"
-	zombie_tab.custom_minimum_size = Vector2(170, 38)
-	zombie_tab.pressed.connect(func(): show_talent_tree("zombie"))
-	hero_row.add_child(zombie_tab)
-	var bat_tab := Button.new()
-	bat_tab.text = "ЛЕТУЧАЯ МЫШЬ" if bool(profile["bat_unlocked"]) else "ЛЕТУЧАЯ МЫШЬ · ЗАКРЫТАЯ"
-	bat_tab.custom_minimum_size = Vector2(210, 38)
-	bat_tab.pressed.connect(func(): show_talent_tree("bat"))
-	hero_row.add_child(bat_tab)
-	for tab in [zombie_tab, bat_tab]:
-		tab.add_theme_color_override("font_color", Color("edf0e3"))
-		tab.add_theme_stylebox_override("normal", button_style(Color("29362f")))
-		tab.add_theme_stylebox_override("hover", button_style(Color("3b4b3e")))
-	var graph := Control.new()
-	graph.name = "TalentTreeGraph"
-	var graph_size := Vector2(maxf(500.0, minf(1100.0, view_size.x - 140.0)), maxf(240.0, minf(400.0, view_size.y - 230.0)))
-	graph.custom_minimum_size = graph_size
-	graph.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	content.add_child(graph)
-	talent_tree_canvas = graph
-	var graph_back := Panel.new()
-	graph_back.name = "GraphBackground"
-	graph_back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var graph_style := StyleBoxFlat.new()
-	graph_style.bg_color = Color("111816", 0.88)
-	graph_style.border_color = Color("53604d")
-	graph_style.set_border_width_all(1)
-	graph_style.set_corner_radius_all(4)
-	graph_back.add_theme_stylebox_override("panel", graph_style)
-	graph.add_child(graph_back)
-	graph.resized.connect(func(): layout_talent_tree(graph))
-	call_deferred("layout_talent_tree", graph)
-	add_button("Назад", func(): show_screen("menu"))
-
-func layout_talent_tree(graph: Control) -> void:
-	if not is_instance_valid(graph):
-		return
-	var background := graph.get_node_or_null("GraphBackground")
-	for child in graph.get_children():
-		if child != background:
-			child.queue_free()
-	if background == null:
-		return
-	var width := graph.size.x
-	var height := graph.size.y
-	if width < 100.0 or height < 100.0:
-		return
-	var center := Vector2(width * 0.5, height * 0.54)
-	var top := Vector2(width * 0.5, height * 0.16)
-	var upper_left := Vector2(width * 0.29, height * 0.32)
-	var upper_right := Vector2(width * 0.71, height * 0.32)
-	var lower_left := Vector2(width * 0.29, height * 0.72)
-	var lower_right := Vector2(width * 0.71, height * 0.72)
-	var left_outer := Vector2(width * 0.08, height * 0.54)
-	var right_outer := Vector2(width * 0.92, height * 0.54)
-	var bottom := Vector2(width * 0.5, height * 0.91)
-	for edge in [[center, top], [center, upper_left], [center, upper_right], [center, lower_left], [center, lower_right], [upper_left, left_outer], [upper_right, right_outer], [lower_left, bottom], [lower_right, bottom]]:
-		add_talent_link(graph, edge[0], edge[1])
-	for socket_center in [(upper_left + left_outer) * 0.5, (upper_right + right_outer) * 0.5, (lower_right + bottom) * 0.5]:
-		add_talent_gem_socket(graph, socket_center)
-	var talent_id := "rotting_stamina" if talent_tree_character == "zombie" else "echo_followup"
-	var talents_key := "zombie_talents" if talent_tree_character == "zombie" else "bat_talents"
-	var is_unlocked: bool = profile[talents_key].has(talent_id)
-	var passive_name := "ГНИЮЩАЯ СТОЙКОСТЬ" if talent_tree_character == "zombie" else "ЭХО КРЫЛА"
-	var passive_effect := "Восстанавливает 1 HP каждые 12 секунд." if talent_tree_character == "zombie" else "15% шанс: через 0,3 с атаковать второго по близости."
-	var passive_cost := 100
-	var passive_status := ("ПКМ: вернуть %d мета-опыта, включая вложенные ноды." % get_talent_refund_value(talent_tree_character, talent_id)) if is_unlocked else "Цена открытия: 100 мета-опыта."
-	add_talent_node(graph, center, Vector2(66, 66), "✦" if is_unlocked else "◇", is_unlocked, true, func(): unlock_talent(talent_tree_character, talent_id, passive_cost), passive_name, passive_effect + "\n" + passive_status)
-	var core_label := Label.new()
-	core_label.text = passive_name
-	core_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	core_label.position = Vector2(center.x - 115.0, center.y + 38.0)
-	core_label.size = Vector2(230.0, 20.0)
-	core_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	core_label.add_theme_font_size_override("font_size", 10)
-	core_label.add_theme_color_override("font_color", Color("f1dfa0") if is_unlocked else Color("bcc2b7"))
-	graph.add_child(core_label)
-	var active_slots := [top, upper_left, lower_left] if talent_tree_character == "zombie" else [top, upper_right, lower_right]
-	for index in range(3):
-		var data: Dictionary = get_meta_talent_data(talent_tree_character)[index]
-		add_meta_talent_node(graph, active_slots[index], data, is_unlocked, int(profile["zombie_meta_xp"] if talent_tree_character == "zombie" else profile["bat_meta_xp"]))
-	var inactive_slots: Array[Vector2] = []
-	for node_center in [top, upper_left, upper_right, lower_left, lower_right, left_outer, right_outer, bottom]:
-		if not active_slots.has(node_center):
-			inactive_slots.append(node_center)
-	for node_center in inactive_slots:
-		add_talent_node(graph, node_center, Vector2(38, 38), "◇", false, false, Callable(), "БУДУЩАЯ НОДА", "Этот узел пока недоступен.")
-	for node_center in inactive_slots:
-		var node_label := Label.new()
-		node_label.text = "СКОРО"
-		node_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		node_label.position = node_center + Vector2(-26, 20)
-		node_label.size = Vector2(52, 16)
-		node_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		node_label.add_theme_font_size_override("font_size", 9)
-		node_label.add_theme_color_override("font_color", Color("859184"))
-		graph.add_child(node_label)
-	add_talent_info_window(graph)
-
-func get_meta_talent_data(character_id: String) -> Array[Dictionary]:
-	if character_id == "zombie":
-		return [
-			{"id": "iron_hide", "name": "КОСТЯНАЯ ШКУРА", "effect": "+1 стартовое здоровье.", "cost": 60},
-			{"id": "quickstep", "name": "МЕРТВЫЙ ШАГ", "effect": "Перезарядка рывка короче на 10%.", "cost": 75},
-			{"id": "grave_sweep", "name": "ШИРОКИЕ КОГТИ", "effect": "Объём когтей больше на 8%.", "cost": 90}
-		]
-	return [
-		{"id": "tough_membrane", "name": "ПЛОТНАЯ ПЕРЕПОНКА", "effect": "+1 стартовое здоровье.", "cost": 60},
-		{"id": "echo_resonance", "name": "РЕЗОНАНС ЭХА", "effect": "Шанс второй атаки выше на 5%.", "cost": 75},
-		{"id": "keen_hunt", "name": "НОЧНОЙ ПРИЦЕЛ", "effect": "Коллизия снаряда больше на 8%.", "cost": 90}
-	]
-
-func add_meta_talent_node(parent: Control, center: Vector2, data: Dictionary, core_unlocked: bool, meta_xp: int) -> void:
-	var talents_key := "zombie_talents" if talent_tree_character == "zombie" else "bat_talents"
-	var owned: Array = profile[talents_key]
-	var talent_id := String(data.id)
-	var is_owned := owned.has(talent_id)
-	var can_unlock := core_unlocked and not is_owned and meta_xp >= int(data.cost)
-	var node := Button.new()
-	node.position = center - Vector2(23, 23)
-	node.size = Vector2(46, 46)
-	node.text = "✦" if is_owned else "◇"
-	node.focus_mode = Control.FOCUS_NONE
-	var action_hint := "ПКМ: вернуть %d мета-опыта" % int(data.cost) if is_owned else ("Сначала открой центральный пассив." if not core_unlocked else "Цена: %d мета-опыта." % int(data.cost))
-	node.tooltip_text = "%s\n%s\n%s" % [String(data.name), String(data.effect), action_hint]
-	node.add_theme_font_size_override("font_size", 19)
-	node.add_theme_color_override("font_color", Color("ffe8a0") if is_owned else Color("bcc4b6"))
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("38321d") if is_owned else Color("252a26")
-	style.border_color = Color("e2c36d") if is_owned else (Color("9b9f82") if can_unlock else Color("566257"))
-	style.set_border_width_all(2 if is_owned else 1)
-	style.set_corner_radius_all(23)
-	if is_owned:
-		style.shadow_color = Color(0.93, 0.69, 0.22, 0.68)
-		style.shadow_size = 12
-		style.shadow_offset = Vector2.ZERO
-	node.add_theme_stylebox_override("normal", style)
-	node.add_theme_stylebox_override("hover", style)
-	node.add_theme_stylebox_override("pressed", style)
-	node.add_theme_stylebox_override("disabled", style)
-	# Keep closed nodes hoverable so the info panel can explain their effect and cost.
-	node.disabled = false
-	if can_unlock:
-		node.pressed.connect(unlock_talent.bind(talent_tree_character, talent_id, int(data.cost)))
-	var info_title := String(data.name)
-	var info_details := String(data.effect) + "\n" + action_hint
-	node.mouse_entered.connect(func(): set_talent_info(parent, info_title, info_details))
-	node.mouse_exited.connect(func(): reset_talent_info_window(parent))
-	if is_owned:
-		var node_character := talent_tree_character
-		node.gui_input.connect(func(event: InputEvent) -> void:
-			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-				refund_talent(node_character, talent_id)
-				node.accept_event()
-		)
-	parent.add_child(node)
-	var label := Label.new()
-	label.text = String(data.name)
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.position = Vector2(center.x - 74, center.y + 22)
-	label.size = Vector2(148, 18)
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.add_theme_font_size_override("font_size", 9)
-	label.add_theme_color_override("font_color", Color("e6ce85") if is_owned else Color("b8c0b5"))
-	parent.add_child(label)
-	var status := Label.new()
-	status.text = "ОТКРЫТ" if is_owned else ("%d МЕТА" % int(data.cost) if core_unlocked else "ЗАКРЫТ")
-	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	status.position = Vector2(center.x - 52, center.y + 35)
-	status.size = Vector2(104, 14)
-	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status.add_theme_font_size_override("font_size", 8)
-	status.add_theme_color_override("font_color", Color("9ccc84") if is_owned else Color("879286"))
-	parent.add_child(status)
-
-func add_talent_gem_socket(parent: Control, center: Vector2) -> void:
-	var socket := Button.new()
-	socket.position = center - Vector2(15, 15)
-	socket.size = Vector2(30, 30)
-	socket.text = ""
-	socket.focus_mode = Control.FOCUS_NONE
-	socket.disabled = false
-	socket.tooltip_text = "Пустое гнездо. Позже сюда можно будет вставить предмет."
-	var socket_style := StyleBoxFlat.new()
-	socket_style.bg_color = Color("101512")
-	socket_style.border_color = Color("9b80b5")
-	socket_style.set_border_width_all(2)
-	socket_style.set_corner_radius_all(15)
-	socket_style.anti_aliasing = true
-	socket.add_theme_stylebox_override("normal", socket_style)
-	socket.add_theme_stylebox_override("hover", socket_style)
-	socket.add_theme_stylebox_override("pressed", socket_style)
-	socket.add_theme_stylebox_override("disabled", socket_style)
-	var socket_hole := Panel.new()
-	socket_hole.position = Vector2(9, 9)
-	socket_hole.size = Vector2(12, 12)
-	socket_hole.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var hole_style := StyleBoxFlat.new()
-	hole_style.bg_color = Color("090d0b")
-	hole_style.border_color = Color("554763")
-	hole_style.set_border_width_all(1)
-	hole_style.set_corner_radius_all(6)
-	socket_hole.add_theme_stylebox_override("panel", hole_style)
-	socket.add_child(socket_hole)
-	socket.mouse_entered.connect(func(): set_talent_info(parent, "ПУСТОЕ ГНЕЗДО", "Позже сюда можно будет вставить предмет. Сейчас гнездо ни на что не влияет."))
-	socket.mouse_exited.connect(func(): reset_talent_info_window(parent))
-	parent.add_child(socket)
-	var socket_label := Label.new()
-	socket_label.text = "ГЕМ"
-	socket_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	socket_label.position = Vector2(center.x - 24, center.y + 13)
-	socket_label.size = Vector2(48, 12)
-	socket_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	socket_label.add_theme_font_size_override("font_size", 8)
-	socket_label.add_theme_color_override("font_color", Color("a594bb"))
-	parent.add_child(socket_label)
-
-func add_talent_link(parent: Control, from: Vector2, to: Vector2) -> void:
-	var line := ColorRect.new()
-	line.color = Color("697454", 0.72)
-	var direction := to - from
-	line.size = Vector2(direction.length(), 2.0)
-	line.position = (from + to) * 0.5 - Vector2(direction.length() * 0.5, 1.0)
-	line.pivot_offset = Vector2(direction.length() * 0.5, 1.0)
-	line.rotation = direction.angle()
-	parent.add_child(line)
-
-func add_talent_node(parent: Control, center: Vector2, node_size: Vector2, title: String, unlocked: bool, is_core: bool, action: Callable, info_title: String = "", info_details: String = "") -> void:
-	var node := Button.new()
-	node.position = center - node_size * 0.5
-	node.size = node_size
-	node.text = title
-	node.focus_mode = Control.FOCUS_NONE
-	node.add_theme_font_size_override("font_size", 22 if is_core else 13)
-	node.add_theme_color_override("font_color", Color("ffe8a0") if unlocked else Color("aab3a4"))
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color("36311f") if unlocked else Color("252723")
-	normal.border_color = Color("e2c36d") if unlocked else (Color("b49b59") if is_core else Color("59665c"))
-	normal.set_border_width_all(3 if is_core else 1)
-	normal.set_corner_radius_all(int(node_size.x * 0.5))
-	if unlocked:
-		normal.shadow_color = Color(0.93, 0.69, 0.22, 0.70)
-		normal.shadow_size = 16
-		normal.shadow_offset = Vector2.ZERO
-		normal.anti_aliasing = true
-	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color("4d472d") if unlocked else Color("33362f")
-	node.add_theme_stylebox_override("normal", normal)
-	node.add_theme_stylebox_override("hover", hover)
-	node.add_theme_stylebox_override("pressed", hover)
-	node.add_theme_stylebox_override("disabled", normal)
-	node.add_theme_color_override("font_disabled_color", Color("a1aaa0"))
-	if is_core:
-		var core_character := talent_tree_character
-		var core_talent_id := "rotting_stamina" if core_character == "zombie" else "echo_followup"
-		node.tooltip_text = ("Открытый пассив\nПКМ: вернуть %d мета-опыта" % get_talent_refund_value(core_character, core_talent_id)) if unlocked else "Открыть за 100 мета-опыта"
-		node.pressed.connect(action)
-		if unlocked:
-			node.gui_input.connect(func(event: InputEvent) -> void:
-				if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-					refund_talent(core_character, core_talent_id)
-					node.accept_event()
-			)
+		owned.erase(id)
+		profile["tree_sockets"][hero].erase(id)
+		profile[xp_key] = int(profile[xp_key]) + int(node["cost"])
+	elif button == MOUSE_BUTTON_LEFT:
+		if owned.has(id) and String(node["type"]) == "socket":
+			tree_screen.choose_gem(id)
+			return
+		if not TalentCatalog.can_buy(tree_links, start, owned, id, tree_graph["nodes"]):
+			if not owned.has(id) and String(node["type"]) != "start":
+				tree_screen.notice("Сначала открой соседний узел на пути от начала.")
+			return
+		if int(profile[xp_key]) < int(node["cost"]):
+			tree_screen.notice("Недостаточно мета-опыта. Нужно %d." % int(node["cost"]))
+			return
+		owned.append(id)
+		profile[xp_key] = int(profile[xp_key]) - int(node["cost"])
 	else:
-		node.disabled = false
-	if not info_title.is_empty():
-		node.mouse_entered.connect(func(): set_talent_info(parent, info_title, info_details))
-		node.mouse_exited.connect(func(): reset_talent_info_window(parent))
-	parent.add_child(node)
-
-func add_talent_info_window(graph: Control) -> void:
-	var info := PanelContainer.new()
-	info.name = "TalentInfoWindow"
-	info.position = Vector2(graph.size.x - 300.0, 12.0)
-	info.size = Vector2(296.0, 104.0)
-	info.custom_minimum_size = info.size
-	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("1b211e", 0.97)
-	style.border_color = Color("6e7957")
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(4)
-	style.content_margin_left = 10
-	style.content_margin_right = 10
-	style.content_margin_top = 7
-	style.content_margin_bottom = 7
-	info.add_theme_stylebox_override("panel", style)
-	var info_box := VBoxContainer.new()
-	info_box.name = "InfoBox"
-	info_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	info_box.add_theme_constant_override("separation", 2)
-	info.add_child(info_box)
-	var title := Label.new()
-	title.name = "InfoTitle"
-	title.text = "НАВЕДИ НА НОД"
-	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	title.add_theme_font_size_override("font_size", 11)
-	title.add_theme_color_override("font_color", Color("e6ce85"))
-	info_box.add_child(title)
-	var details := Label.new()
-	details.name = "InfoDetails"
-	details.text = "Наведи курсор на узел, чтобы увидеть его эффект."
-	details.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	details.add_theme_font_size_override("font_size", 9)
-	details.add_theme_color_override("font_color", Color("c4cbbd"))
-	info_box.add_child(details)
-	graph.add_child(info)
-
-func set_talent_info(graph: Control, title_text: String, details_text: String) -> void:
-	var info := graph.get_node_or_null("TalentInfoWindow") as PanelContainer
-	if info == null:
 		return
-	var title := info.get_node_or_null("InfoBox/InfoTitle") as Label
-	var details := info.get_node_or_null("InfoBox/InfoDetails") as Label
-	if title != null:
-		title.text = title_text
-	if details != null:
-		details.text = details_text
+	save_profile()
+	refresh_tree_screen()
 
-func reset_talent_info_window(graph: Control) -> void:
-	set_talent_info(graph, "НАВЕДИ НА НОД", "Наведи курсор на узел, чтобы увидеть его эффект.")
+func set_socket_gem(socket_id: String, uid: String) -> void:
+	var hero := talent_tree_character
+	if not profile["tree_allocations"][hero].has(socket_id): return
+	if String(tree_graph["nodes"][socket_id]["type"]) != "socket": return
+	var slots: Dictionary = profile["tree_sockets"][hero]
+	if uid.is_empty():
+		slots.erase(socket_id)
+	else:
+		if Gems.find_gem(profile["gem_inventory"], uid).is_empty(): return
+		if Gems.used_by(profile["tree_sockets"], uid): return
+		slots[socket_id] = uid
+	save_profile()
+	refresh_tree_screen()
+
+func is_affix_compatible(id: String, character_id: String) -> bool:
+	var tags: Array = Balance.AFFIXES[id].get("tags", [])
+	if tags.has("melee") and character_id != "zombie": return false
+	if tags.has("projectile") and character_id != "bat": return false
+	return is_balance_affix_unlocked(id, character_id)
+
+func is_balance_affix_unlocked(id: String, character_id: String) -> bool:
+	var requirements := {"plating": "n1" if character_id == "zombie" else "n3"}
+	if character_id == "zombie":
+		requirements["quickening"] = "d4"
+		requirements["wide_impact"] = "n2"
+	else:
+		requirements["critical_force"] = "n4"
+		requirements["focused"] = "f4"
+	if not requirements.has(id): return true
+	return profile["tree_allocations"][character_id].has(requirements[id])
 
 func register_enemy_defeated(map_id: String) -> void:
 	if map_id != "forest" or bool(profile["bat_unlocked"]):
@@ -2427,7 +2392,7 @@ func register_enemy_defeated(map_id: String) -> void:
 	if int(profile["forest_kills"]) >= 30 and not bool(profile["bat_achievement_ready"]):
 		profile["bat_achievement_ready"] = true
 		show_achievement_popup("ДОСТИЖЕНИЕ ВЫПОЛНЕНО", "Победи 30 селян в Готическом лесу. Летучая мышь ждёт в достижениях!")
-	save_profile()
+	profile_save_pending = true
 
 func claim_bat_achievement() -> void:
 	if not bool(profile["bat_achievement_ready"]):
@@ -2461,11 +2426,26 @@ func enter_arena() -> void:
 	poison_ticks_remaining = 0
 	poison_tick_clock = 0.0
 	boss = null
-	player_max_health = 8 if selected_character == "bat" else 10
+	player_max_health = 80 if selected_character == "bat" else 100
 	player_health = player_max_health
+	debug_run = false
 	run_upgrade_ranks.clear()
+	run_combat_modifiers.clear()
+	run_armor = 0.0
+	run_life_on_kill = 0
+	healing_window = 0.0
+	healing_used = 0
+	combat_numbers_active = 0
+	run_curses = 0
+	pending_swarm_loot.clear()
+	pending_swarm_gems.clear()
+	run_extra_projectiles = 0
+	regen_fraction = 0.0
+	checkpoint_loot_count = 0
 	current_level_choices.clear()
 	run_attack_rate_multiplier = 1.0
+	run_move_bonus = 0.0
+	run_magnet_bonus = 0.0
 	run_dash_cooldown_multiplier = 1.0
 	run_knockback_multiplier = 1.0
 	run_echo_bonus = 0.0
@@ -2478,6 +2458,14 @@ func enter_arena() -> void:
 	apply_equipped_weapon_to_run()
 	zombie_regen_clock = 0.0
 	run_meta_xp_earned = 0
+	run_damage_dealt = 0
+	run_enemies_killed = 0
+	run_xp_collected = 0
+	run_xp_fraction = 0.0
+	run_elapsed = 0.0
+	swarm_active = false
+	swarm_elapsed = 0.0
+	weapon_siphon_clock = 0.0
 	character_level = 1
 	experience = 0
 	experience_to_next_level = 8
@@ -2502,37 +2490,90 @@ func enter_arena() -> void:
 	show_screen("game")
 
 func apply_meta_talents_to_run() -> void:
-	var owned: Array = profile["zombie_talents"] if selected_character == "zombie" else profile["bat_talents"]
-	if selected_character == "zombie":
-		if owned.has("iron_hide"):
-			player_max_health += 1
-			player_health += 1
-		if owned.has("quickstep"):
-			run_dash_cooldown_multiplier *= 0.90
-		if owned.has("grave_sweep"):
-			run_claw_reach_bonus += 0.08
-			refresh_run_attack_shapes()
-	else:
-		if owned.has("tough_membrane"):
-			player_max_health += 1
-			player_health += 1
-		if owned.has("echo_resonance"):
-			run_echo_bonus += 0.05
-		if owned.has("keen_hunt"):
-			run_projectile_radius_bonus += 0.08
+	var hero := selected_character
+	for id in profile["tree_allocations"][hero]:
+		if not tree_graph["nodes"].has(id): continue
+		var node: Dictionary = tree_graph["nodes"][id]
+		for mod in node.get("mods", []):
+			add_combat_modifier(mod)
+	for uid in profile["tree_sockets"][hero].values():
+		var gem := Gems.find_gem(profile["gem_inventory"], String(uid))
+		for mod in gem.get("mods", []):
+			add_combat_modifier(mod)
+	if hero == "zombie": refresh_run_attack_shapes()
+
+func add_combat_modifier(modifier: Dictionary) -> void:
+	if modifier.is_empty(): return
+	var stat := String(modifier.get("stat", ""))
+	var value := float(modifier.get("value", 0.0))
+	var old_speed := Balance.stat_value(1.0, "attack_speed", run_combat_modifiers)
+	var old_move := Balance.stat_value(1.0, "move_speed", run_combat_modifiers)
+	var old_reach := Balance.stat_value(1.0, "claw_reach", run_combat_modifiers)
+	run_combat_modifiers.append(modifier)
+	match stat:
+		"health":
+			var delta := roundi(value)
+			player_max_health += delta
+			player_health += delta
+		"armor": run_armor += value
+		"life_on_kill": run_life_on_kill += roundi(value)
+		"attack_speed":
+			run_attack_rate_multiplier *= Balance.stat_value(1.0, stat, run_combat_modifiers) / maxf(0.01, old_speed)
+		"move_speed":
+			run_move_bonus = (1.0 + run_move_bonus) * Balance.stat_value(1.0, stat, run_combat_modifiers) / maxf(0.01, old_move) - 1.0
+		"claw_reach":
+			run_claw_reach_bonus = (1.0 + run_claw_reach_bonus) * Balance.stat_value(1.0, stat, run_combat_modifiers) / maxf(0.01, old_reach) - 1.0
+		"extra_projectiles": run_extra_projectiles += roundi(value)
+		"cooldown":
+			run_dash_cooldown_multiplier = maxf(1.0 - Balance.MAX_COOLDOWN_REDUCTION, 1.0 / Balance.stat_value(1.0, "cooldown", run_combat_modifiers))
 
 func apply_equipped_weapon_to_run() -> void:
-	var weapon_id := get_equipped_weapon_id(selected_character)
-	if weapon_id.is_empty() or not WEAPON_DATA.has(weapon_id):
+	var instance := get_equipped_weapon_instance(selected_character)
+	run_weapon_passive = String(instance.get("passive", ""))
+	run_weapon_base_id = get_equipped_weapon_id(selected_character)
+	if run_weapon_base_id.is_empty() or not WEAPON_DATA.has(run_weapon_base_id):
+		if selected_character == "zombie": refresh_run_attack_shapes()
 		return
-	var weapon: Dictionary = WEAPON_DATA[weapon_id]
+	var weapon: Dictionary = WEAPON_DATA[run_weapon_base_id]
 	run_attack_rate_multiplier *= float(weapon.get("attack_rate", 1.0))
 	run_claw_reach_bonus += float(weapon.get("reach", 0.0))
 	run_knockback_multiplier *= float(weapon.get("knockback", 1.0))
 	run_echo_bonus += float(weapon.get("echo", 0.0))
 	run_projectile_radius_bonus += float(weapon.get("projectile_radius", 0.0))
-	if selected_character == "zombie" and float(weapon.get("reach", 0.0)) > 0.0:
-		refresh_run_attack_shapes()
+	for affix in instance.get("affixes", []):
+		var id := String(affix.get("id", ""))
+		var value := float(affix.get("value", 0.0))
+		var modifier := Balance.modifier_from_affix(id, value)
+		if not modifier.is_empty():
+			add_combat_modifier(modifier)
+			continue
+		var data := item_affix_data(id)
+		match String(data.get("stat", "")):
+			"rate": run_attack_rate_multiplier *= 1.0 + value
+			"knockback": run_knockback_multiplier *= 1.0 + value
+			"reach": run_claw_reach_bonus += value
+			"radius": run_projectile_radius_bonus += value
+			"echo": run_echo_bonus += value
+			"health":
+				player_max_health += roundi(value * 10.0)
+				player_health += roundi(value * 10.0)
+			"dash": run_dash_cooldown_multiplier *= 1.0 - value
+			"move": run_move_bonus += value
+			"magnet": run_magnet_bonus += value
+			"flight": run_projectile_life_bonus += value
+	# Legendary rules change the attack pattern and carry a damage trade-off.
+	if run_weapon_base_id == "bat_blood_moon":
+		add_combat_modifier({"stat": "damage", "type": "more", "value": -0.30, "tags": ["projectile"]})
+	elif run_weapon_base_id == "zombie_grave_talons":
+		add_combat_modifier({"stat": "damage", "type": "more", "value": -0.15, "tags": ["melee"]})
+	if selected_character == "zombie": refresh_run_attack_shapes()
+
+func get_equipped_weapon_instance(character_id: String) -> Dictionary:
+	return find_weapon_instance(character_id, get_equipped_weapon_uid(character_id))
+
+func equipped_weapon_passive() -> String:
+	return run_weapon_passive
+
 
 func add_title(text: String, size: int) -> void:
 	var label := Label.new()
@@ -2546,6 +2587,8 @@ func add_label(text: String, size: int, color: Color) -> void:
 	var label := Label.new()
 	label.text = text
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.add_theme_font_size_override("font_size", size)
 	label.add_theme_color_override("font_color", color)
 	content.add_child(label)
@@ -2572,40 +2615,105 @@ func add_button(text: String, action: Callable, button_parent: Control = null) -
 		button_parent.add_child(button)
 	return button
 
-func build_personal_weapon_inventory(character_id: String) -> void:
-	add_label("ОРУЖИЕ · %s" % ("ЗОМБИ" if character_id == "zombie" else "ЛЕТУЧАЯ МЫШЬ"), 15, Color("d5c293"))
-	var weapon_list := VBoxContainer.new()
-	weapon_list.add_theme_constant_override("separation", 6)
-	weapon_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.add_child(weapon_list)
-	add_weapon_inventory_entry(weapon_list, character_id, "")
-	for weapon_id in get_weapon_collection(character_id):
-		add_weapon_inventory_entry(weapon_list, character_id, String(weapon_id))
-	if get_weapon_collection(character_id).is_empty():
-		add_label("Уникальное оружие выпадает с боссов и сохраняется только у этого героя.", 11, Color("879286"))
+func weapon_slot_texture(base_id: String) -> Texture2D:
+	if weapon_icon_cache.has(base_id): return weapon_icon_cache[base_id]
+	var art := {
+		"zombie_iron_claws": '<path fill="#646c68" d="M5 19h21v6H5z"/><path fill="#b9c3ba" d="M6 19l1-12 4 9 2 3zm7 0 2-15 4 12 1 3zm7 0 3-13 3 12z"/><path fill="#d2a860" d="M8 21h3v2H8zm11 0h3v2h-3z"/>',
+		"zombie_bone_sickles": '<path fill="#927c55" d="M5 20h22v5H5z"/><path fill="#e2d5a9" d="M6 20l-1-8 5-7 5-2-5 7-1 7zm8 0 1-10 5-7 5-1-5 7-3 10zm8 0 2-9 5-5-3 10z"/>',
+		"zombie_grave_talons": '<path fill="#49404a" d="M4 19h24v7H4z"/><path fill="#c69b52" d="M5 19l1-9 4-5-2 12zm6 0 2-12 4-5-2 15zm7 0 3-11 5-5-4 14zm6 0 3-8 3-3-3 11z"/><path fill="#d64352" d="M13 21h6v3h-6z"/>',
+		"bat_dusk_membranes": '<path fill="#75628b" d="M3 8l11 6 2 12-5-5-4 2-1-7zM29 8l-11 6-2 12 5-5 4 2 1-7z"/><path fill="#c3b4cf" d="M3 8l12 6 1 8-3-7zm26 0-12 6-1 8 3-7z"/>',
+		"bat_bone_swarm": '<path fill="#5e526e" d="M2 6l12 7 2 13-5-5-4 2-2-8zm28 0-12 7-2 13 5-5 4 2 2-8z"/><path fill="#d2c3ad" d="M2 6l13 7 1 9-3-8zm28 0-13 7-1 9 3-8zM7 12l5 8-2-7zm18 0-5 8 2-7z"/>',
+		"bat_blood_moon": '<path fill="#70334e" d="M2 5l12 7 2 15-5-6-4 2-2-8zm28 0-12 7-2 15 5-6 4 2 2-8z"/><path fill="#dfb66b" d="M2 5l13 7 1 10-3-9zm28 0-13 7-1 10 3-9zM6 12l6 9-2-8zm20 0-6 9 2-8z"/><path fill="#f35d6b" d="M14 13h4v5h-4z"/>'
+	}
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" shape-rendering="crispEdges">' + String(art.get(base_id, "")) + '</svg>'
+	var image := Image.new()
+	image.load_svg_from_string(svg)
+	var texture := ImageTexture.create_from_image(image)
+	weapon_icon_cache[base_id] = texture
+	return texture
 
-func add_weapon_inventory_entry(parent: Control, character_id: String, weapon_id: String) -> void:
-	var equipped := get_equipped_weapon_id(character_id) == weapon_id
-	var button := Button.new()
-	button.custom_minimum_size = Vector2(0, 55)
-	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.focus_mode = Control.FOCUS_NONE
-	if weapon_id.is_empty():
-		var innate_name := "ВРОЖДЁННЫЕ КОГТИ" if character_id == "zombie" else "ВРОЖДЁННЫЕ КРЫЛЬЯ"
-		button.text = ("✓ " if equipped else "") + innate_name + "\nБазовое оружие героя"
-		button.add_theme_color_override("font_color", Color("d5c293"))
-		button.tooltip_text = "Вернуться к врождённому оружию."
+func weapon_instance_name(item: Dictionary) -> String:
+	var base: Dictionary = WEAPON_DATA.get(String(item.get("base_id", "")), {})
+	var affixes: Array = item.get("affixes", [])
+	if affixes.is_empty(): return String(base.get("name", "Оружие"))
+	var first: Dictionary = item_affix_data(String(affixes[0].get("id", "")))
+	return String(base.get("name", "Оружие")) + " · " + String(first.get("name", ""))
+
+func weapon_affix_text(affix: Dictionary) -> String:
+	var id := String(affix.get("id", ""))
+	var data := item_affix_data(id)
+	if data.is_empty(): return ""
+	var value := float(affix.get("value", 0.0))
+	if data.has("type"): return Balance.describe(data, value)
+	if String(data["stat"]) == "health": return "+%d HP · %s" % [roundi(value * 10.0), String(data["name"])]
+	return "+%d%% · %s" % [roundi(value * 100.0), String(data["name"])]
+
+func select_inventory_weapon(uid: String) -> void:
+	if is_instance_valid(inventory_scroll): inventory_scroll_position = inventory_scroll.scroll_vertical
+	inventory_selected_uid = uid
+	show_screen("inventory")
+
+func build_personal_weapon_inventory(character_id: String) -> void:
+	add_label("СУМКА ОРУЖИЯ", 15, Color("d5c293"))
+	var box := PanelContainer.new()
+	box.add_theme_stylebox_override("panel", button_style(Color("18211d")))
+	content.add_child(box)
+	var scroll := ScrollContainer.new()
+	inventory_scroll = scroll
+	scroll.custom_minimum_size = Vector2(0, 150)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+	scroll.set_deferred("scroll_vertical", inventory_scroll_position)
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	scroll.add_child(grid)
+	var innate := Button.new()
+	innate.text = "База"
+	innate.custom_minimum_size = Vector2(58, 48)
+	innate.tooltip_text = "Врождённое оружие"
+	if inventory_selected_uid.is_empty(): innate.add_theme_stylebox_override("normal", button_style(Color("414b35")))
+	innate.pressed.connect(select_inventory_weapon.bind(""))
+	grid.add_child(innate)
+	for item in get_weapon_collection(character_id):
+		var uid := String(item["uid"])
+		var base: Dictionary = WEAPON_DATA[String(item["base_id"])]
+		var color: Color = WEAPON_RARITY_COLORS[String(base["rarity"])]
+		var slot := Button.new()
+		slot.custom_minimum_size = Vector2(58, 48)
+		slot.icon = weapon_slot_texture(String(item["base_id"]))
+		slot.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		slot.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
+		slot.tooltip_text = weapon_instance_name(item) + (" · Экипировано" if get_equipped_weapon_uid(character_id) == uid else "")
+		slot.add_theme_color_override("font_color", color)
+		var style := button_style(Color("414b35") if inventory_selected_uid == uid else Color("29362f"))
+		style.border_color = color
+		style.set_border_width_all(2)
+		slot.add_theme_stylebox_override("normal", style)
+		slot.pressed.connect(select_inventory_weapon.bind(uid))
+		grid.add_child(slot)
+	for index in range(maxi(0, 15 - grid.get_child_count())):
+		grid.add_child(make_empty_inventory_slot(48))
+	var selected := find_weapon_instance(character_id, inventory_selected_uid)
+	if selected.is_empty():
+		add_label("Врождённые когти" if character_id == "zombie" else "Врождённые крылья", 14, Color("d5c293"))
 	else:
-		var item: Dictionary = WEAPON_DATA[weapon_id]
-		var rarity := String(item.rarity)
-		button.text = ("✓ " if equipped else "") + get_weapon_display_name(weapon_id) + "\n" + String(item.effect)
-		button.add_theme_color_override("font_color", WEAPON_RARITY_COLORS[rarity])
-		button.tooltip_text = String(item.effect)
-	button.add_theme_font_size_override("font_size", 11)
-	button.add_theme_stylebox_override("normal", button_style(Color("414b35") if equipped else Color("29362f")))
-	button.add_theme_stylebox_override("hover", button_style(Color("4b5943")))
-	button.pressed.connect(equip_character_weapon.bind(character_id, weapon_id))
-	parent.add_child(button)
+		var base: Dictionary = WEAPON_DATA[String(selected["base_id"])]
+		add_label("%s · %s" % [String(WEAPON_RARITY_NAMES[String(base["rarity"])]), weapon_instance_name(selected)], 14, WEAPON_RARITY_COLORS[String(base["rarity"])])
+		var lines: Array[String] = ["Уровень предмета %d" % int(selected.get("item_level", 1)), "Основа · " + String(base["effect"])]
+		for affix in selected["affixes"]: lines.append(weapon_affix_text(affix))
+		var passive: Dictionary = WEAPON_PASSIVES[String(selected["passive"])]
+		lines.append(String(passive["name"]) + " · " + String(passive["description"]))
+		var detail := Label.new()
+		detail.text = "\n".join(lines)
+		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		detail.add_theme_font_size_override("font_size", 12)
+		content.add_child(detail)
+	var equip := add_button("Экипировано" if get_equipped_weapon_uid(character_id) == inventory_selected_uid else "Экипировать", func(): equip_character_weapon(character_id, inventory_selected_uid))
+	equip.disabled = get_equipped_weapon_uid(character_id) == inventory_selected_uid
 
 func button_style(color: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -2616,6 +2724,9 @@ func button_style(color: Color) -> StyleBoxFlat:
 	return style
 
 func _physics_process(delta: float) -> void:
+	if profile_save_pending:
+		profile_save_clock += delta
+		if profile_save_clock >= 2.0: save_profile()
 	update_blood_sprays(delta)
 	update_fire_trails(delta)
 	if screen != "game":
@@ -2626,14 +2737,22 @@ func _physics_process(delta: float) -> void:
 	if red_flash_timer > 0.0:
 		red_flash_timer = maxf(0.0, red_flash_timer - delta)
 		set_player_red_flash(red_flash_timer > 0.0)
-	if selected_character == "zombie" and profile["zombie_talents"].has("rotting_stamina"):
-		if player_health < player_max_health:
-			zombie_regen_clock += delta
-			if zombie_regen_clock >= 12.0:
-				player_health = mini(player_max_health, player_health + 1)
-				zombie_regen_clock = 0.0
-		else:
-			zombie_regen_clock = 0.0
+	if selected_character == "zombie":
+		zombie_regen_clock += delta
+		if zombie_regen_clock >= 4.0 and player_health < player_max_health:
+			regen_fraction += 10.0 * delta
+			var recovered := floori(regen_fraction)
+			if recovered > 0:
+				player_health = mini(player_max_health, player_health + recovered)
+				regen_fraction -= recovered
+	run_elapsed += delta
+	healing_window += delta
+	if healing_window >= 1.0:
+		healing_window = 0.0
+		healing_used = 0
+	update_combat_status(delta)
+	if screen != "game": return
+	weapon_siphon_clock = maxf(0.0, weapon_siphon_clock - delta)
 	dash_cooldown_timer = maxf(0.0, dash_cooldown_timer - delta)
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var move := Basis(Vector3.UP, camera_yaw) * Vector3(input.x, 0, input.y)
@@ -2644,7 +2763,7 @@ func _physics_process(delta: float) -> void:
 		player.velocity = dash_direction * DASH_SPEED
 		update_dash_pose()
 	else:
-		player.velocity = move * WALK_SPEED
+		player.velocity = move * WALK_SPEED * (1.0 + run_move_bonus)
 	player.move_and_slide()
 	if dash_was_active and dash_timer <= 0.0:
 		reset_dash_pose()
@@ -2721,7 +2840,7 @@ func start_dash() -> void:
 	player.rotation.y = atan2(-dash_direction.x, -dash_direction.z)
 	dash_timer = DASH_DURATION
 	dash_elapsed = 0.0
-	dash_cooldown_timer = DASH_COOLDOWN * run_dash_cooldown_multiplier
+	dash_cooldown_timer = DASH_COOLDOWN * maxf(1.0 - Balance.MAX_COOLDOWN_REDUCTION, run_dash_cooldown_multiplier)
 
 func update_dash_pose() -> void:
 	var progress := clampf(dash_elapsed / DASH_DURATION, 0.0, 1.0)
@@ -2793,10 +2912,14 @@ func _input(event: InputEvent) -> void:
 			show_screen("pause")
 		"pause":
 			show_screen("game")
+		"debug_start":
+			show_screen("developer")
 		"talents":
 			show_screen("menu")
 		"inventory":
 			show_screen("menu")
+		"gems":
+			show_screen("inventory")
 		_:
 			return
 	get_viewport().set_input_as_handled()
@@ -2914,14 +3037,13 @@ func perform_bat_flap() -> void:
 func launch_small_bat() -> void:
 	var current_dash_serial := dash_serial
 	var direction := -player.global_transform.basis.z.normalized()
-	var equipped_weapon := get_equipped_weapon_id("bat")
-	var volley_count := int(WEAPON_DATA[equipped_weapon].get("volley", 1)) if not equipped_weapon.is_empty() and WEAPON_DATA.has(equipped_weapon) else 1
-	if volley_count > 1:
-		for angle in [-0.16, 0.0, 0.16]:
-			launch_bat_projectile(direction.rotated(Vector3.UP, float(angle)))
-	else:
-		launch_bat_projectile(direction)
-	var echo_chance := (0.15 if profile["bat_talents"].has("echo_followup") else 0.0) + run_echo_bonus
+	var equipped_weapon := run_weapon_base_id
+	var base_count := 3 if equipped_weapon_passive() == "blood_flock" else (int(WEAPON_DATA[equipped_weapon].get("volley", 1)) if not equipped_weapon.is_empty() and WEAPON_DATA.has(equipped_weapon) else 1)
+	var volley_count := maxi(1, base_count + run_extra_projectiles)
+	for i in range(volley_count):
+		var angle := (float(i) - float(volley_count - 1) * 0.5) * 0.16
+		launch_bat_projectile(direction.rotated(Vector3.UP, angle))
+	var echo_chance := 0.15 + run_echo_bonus
 	if echo_chance <= 0.0 or round_rng.randf() >= minf(0.45, echo_chance):
 		return
 	await get_tree().create_timer(0.3).timeout
@@ -2936,9 +3058,7 @@ func launch_small_bat() -> void:
 
 func find_bat_followup_target() -> Node3D:
 	var nearest: Node3D
-	var second_nearest: Node3D
 	var nearest_distance := INF
-	var second_distance := INF
 	for candidate in get_tree().get_nodes_in_group("enemies"):
 		if not (candidate is Node3D) or not is_instance_valid(candidate) or candidate.is_queued_for_deletion():
 			continue
@@ -2946,19 +3066,14 @@ func find_bat_followup_target() -> Node3D:
 		if distance > 23.0:
 			continue
 		if distance < nearest_distance:
-			second_nearest = nearest
-			second_distance = nearest_distance
 			nearest = candidate
 			nearest_distance = distance
-		elif distance < second_distance:
-			second_nearest = candidate
-			second_distance = distance
-	return second_nearest if is_instance_valid(second_nearest) else nearest
+	return nearest
 
 func launch_bat_projectile(direction: Vector3) -> void:
 	var projectile := Node3D.new()
 	projectile.name = "SmallBatProjectile"
-	var equipped_weapon := get_equipped_weapon_id("bat")
+	var equipped_weapon := run_weapon_base_id
 	var projectile_color := Color("252234")
 	if not equipped_weapon.is_empty() and WEAPON_DATA.has(equipped_weapon):
 		match String(WEAPON_DATA[equipped_weapon].rarity):
@@ -3050,7 +3165,7 @@ func projectile_hit(target: Node, projectile: Node3D) -> void:
 		hits.append(target.get_instance_id())
 		shot.hits = hits
 		bat_projectiles[i] = shot
-		damage_enemy(target, 1)
+		damage_enemy(target, Balance.BASE_HIT, "projectile")
 		return
 
 func activate_claw(claw: Area3D, serial: int) -> void:
@@ -3080,7 +3195,7 @@ func hit_enemy(target: Node, claw: Area3D, serial: int) -> void:
 	if target.has_meta(hit_key):
 		return
 	target.set_meta(hit_key, true)
-	damage_enemy(target, 1)
+	damage_enemy(target, Balance.BASE_HIT, "melee")
 	if selected_character == "zombie" and int(run_upgrade_ranks.get("rot_burst", 0)) > 0:
 		zombie_hits_since_burst += 1
 		var burst_rank := int(run_upgrade_ranks.get("rot_burst", 0))
@@ -3088,7 +3203,7 @@ func hit_enemy(target: Node, claw: Area3D, serial: int) -> void:
 		if zombie_hits_since_burst >= hits_per_burst:
 			zombie_hits_since_burst = 0
 			trigger_rot_burst(target as Node3D, burst_rank)
-	if selected_character == "zombie" and get_equipped_weapon_id("zombie") == "zombie_grave_talons":
+	if selected_character == "zombie" and (run_weapon_base_id == "zombie_grave_talons" or equipped_weapon_passive() == "grave_echo"):
 		weapon_hits_since_burst += 1
 		if weapon_hits_since_burst >= 4:
 			weapon_hits_since_burst = 0
@@ -3122,7 +3237,7 @@ func trigger_rot_burst(origin: Node3D, rank: int) -> void:
 		var offset: Vector3 = enemy.global_position - origin.global_position
 		offset.y = 0.0
 		if offset.length() <= radius:
-			damage_enemy(enemy, 1)
+			damage_enemy(enemy, Balance.BASE_HIT, "area", false)
 
 func update_hud() -> void:
 	if screen != "game": return
@@ -3132,70 +3247,88 @@ func update_hud() -> void:
 	xp_label.text = "УРОВЕНЬ %d · ОПЫТ %d / %d" % [character_level, experience, experience_to_next_level]
 	xp_bar.max_value = experience_to_next_level
 	xp_bar.value = experience
-	if current_round <= 3:
-		var quota := round_enemy_quota(current_round)
-		var difficulty_label := String(DIFFICULTY_NAMES[selected_difficulty])
-		var clock_text := ""
-		if current_round == 1:
-			if round_elapsed < 60.0:
-				var remaining := int(ceil(60.0 - round_elapsed))
-				clock_text = " · %02d:%02d" % [remaining / 60, remaining % 60]
-			else:
-				var overtime := round_elapsed - 60.0
-				clock_text = " · ПЕРЕРАБОТКА +%dс · x%.1f" % [int(overtime), 1.0 + overtime * 0.10]
-		round_label.text = "%s · Раунд %d · %d / %d%s" % [difficulty_label, current_round, round_kills, quota, clock_text]
+	var difficulty_label := String(DIFFICULTY_NAMES[selected_difficulty])
+	if swarm_active:
+		round_label.text = "%s · SWARM · Волна %d · %ds · Проклятия %d" % [difficulty_label, current_round, int(swarm_elapsed), run_curses]
+	elif current_round <= 3:
+		var remaining := maxi(0, ceili(60.0 - round_elapsed))
+		round_label.text = "%s · Раунд %d · %02d:%02d · Убито %d" % [difficulty_label, current_round, remaining / 60, remaining % 60, round_kills]
 	else:
-		round_label.text = "%s · Босс-волна" % String(DIFFICULTY_NAMES[selected_difficulty])
+		round_label.text = "%s · Босс-волна" % difficulty_label
 	boss_panel.visible = is_instance_valid(boss)
 	if is_instance_valid(boss):
 		boss_health_label.text = "%s · %d / %d" % [boss_title, boss_health, boss_max_health]
 		boss_health_bar.max_value = boss_max_health
 		boss_health_bar.value = boss_health
 
+func swarm_experience(base: int) -> int:
+	var value := float(base) * pow(1.08, maxi(0, balance_wave() - 1))
+	var whole := floori(value)
+	return maxi(1, whole + (1 if round_rng.randf() < value - float(whole) else 0))
+
+func swarm_tier() -> int:
+	return int(floor(swarm_elapsed / 5.0)) if swarm_active else 0
+
+func refresh_enemy_scaling(old_wave: int, old_speed: float) -> void:
+	var hp_ratio := Balance.wave_hp(balance_wave(), difficulty_rank()) / Balance.wave_hp(old_wave, difficulty_rank())
+	var damage_ratio := Balance.wave_damage(balance_wave(), difficulty_rank()) / Balance.wave_damage(old_wave, difficulty_rank())
+	var speed_ratio := enemy_speed_multiplier() / maxf(0.01, old_speed)
+	for enemy in get_tree().get_nodes_in_group("peasants"):
+		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion(): continue
+		var old_hp := int(enemy.get_meta("health", 20))
+		var old_max := int(enemy.get_meta("max_health", 20))
+		enemy.set_meta("health", maxi(1, roundi(float(old_hp) * hp_ratio)))
+		enemy.set_meta("max_health", maxi(1, roundi(float(old_max) * hp_ratio)))
+		enemy.set_meta("contact_damage", maxi(1, roundi(float(enemy.get_meta("contact_damage", 10)) * damage_ratio)))
+		enemy.set_meta("move_speed_multiplier", float(enemy.get_meta("move_speed_multiplier", 1.0)) * speed_ratio)
+
+func spawn_wave_enemy() -> void:
+	var roll := round_rng.randf()
+	# Dogs arrive in round three. Pitchfork peasants remain the most common.
+	var dog_chance := 0.26 if current_round >= 3 and selected_map == "forest" else 0.0
+	var sling_chance := 0.20 if current_round >= 3 else (0.28 if current_round == 2 else 0.0)
+	if roll < dog_chance:
+		spawn_dog()
+		round_dogs_spawned += 1
+	elif roll < dog_chance + sling_chance:
+		spawn_peasant(true)
+		round_slingshot_spawned += 1
+	else:
+		spawn_peasant(false)
+	round_spawned += 1
+
 func update_waves(delta: float) -> void:
-	if current_round < 1 or current_round > 3 or is_instance_valid(boss): return
-	var durations := [0.0, 60.0, 0.0, 0.0]
-	var quota := round_enemy_quota(current_round)
-	if current_round == 1: round_elapsed += delta
-	round_spawn_clock -= delta
-	if round_spawned < quota and round_spawn_clock <= 0.0:
-		var use_slingshot := false
-		var use_dog := false
-		if current_round == 2 or current_round == 3:
-			# Preserve each round's enemy mix as the total spawn count grows.
-			var remaining_spawns := quota - round_spawned
-			var slingshot_quota := maxi(1, roundi(float(quota) / 3.0)) if current_round == 2 else roundi(float(quota) * 0.20)
-			var dog_quota := 0 if current_round == 2 or selected_map == "desert" else roundi(float(quota) * (8.0 / 30.0))
-			var slingshots_left := maxi(0, slingshot_quota - round_slingshot_spawned)
-			var dogs_left := maxi(0, dog_quota - round_dogs_spawned)
-			var spawn_roll := round_rng.randi_range(0, remaining_spawns - 1)
-			use_slingshot = spawn_roll < slingshots_left
-			use_dog = not use_slingshot and spawn_roll < slingshots_left + dogs_left
-		if use_slingshot:
-			round_slingshot_spawned += 1
-		elif use_dog:
-			round_dogs_spawned += 1
-		if use_dog:
-			spawn_dog()
-		else:
-			spawn_peasant(use_slingshot)
-		round_spawned += 1
-		var spawn_rate := enemy_count_multiplier()
-		if current_round == 1:
-			round_spawn_clock = round_rng.randf_range(2.4, 3.1) / spawn_rate
-		elif current_round == 2:
-			round_spawn_clock = round_rng.randf_range(3.0, 5.0) / spawn_rate
-		else:
-			round_spawn_clock = round_rng.randf_range(1.2, 2.0) / spawn_rate
-	if round_kills >= quota and round_spawned >= quota and (durations[current_round] <= 0.0 or round_elapsed >= durations[current_round]):
+	if current_round < 1: return
+	var old_wave := balance_wave()
+	var old_speed := enemy_speed_multiplier()
+	var old_tier := swarm_tier()
+	if swarm_active:
+		swarm_elapsed += delta
+		if swarm_tier() != old_tier: refresh_enemy_scaling(old_wave, old_speed)
+		if is_instance_valid(boss): return
+	elif current_round > 3 or is_instance_valid(boss): return
+	round_elapsed += delta
+	if round_elapsed >= 60.0:
+		round_elapsed = 0.0
 		current_round += 1
-		round_spawned = 0
 		round_kills = 0
+		round_spawned = 0
 		round_slingshot_spawned = 0
 		round_dogs_spawned = 0
-		round_elapsed = 0.0
-		round_spawn_clock = 1.0
-		if current_round == 4: spawn_boss()
+		round_spawn_clock = 0.5
+		refresh_enemy_scaling(old_wave, enemy_speed_multiplier())
+		if current_round == 4 or (swarm_active and (current_round - 4) % 5 == 0):
+			spawn_boss()
+			return
+	round_spawn_clock -= delta
+	while round_spawn_clock <= 0.0:
+		var base_interval := 2.5 if current_round == 1 else (2.1 if current_round == 2 else 1.7)
+		var pressure := 1.0 + float(run_enemies_killed) * 0.025
+		var swarm_pressure := 1.0 + float(swarm_tier()) * 0.12
+		var interval := base_interval / (enemy_count_multiplier() * pressure * swarm_pressure)
+		var batch := 1 + int(floor(float(run_enemies_killed) / 40.0)) + int(floor(float(swarm_tier()) / 4.0))
+		for i in range(batch): spawn_wave_enemy()
+		round_spawn_clock += maxf(0.18, interval) * round_rng.randf_range(0.85, 1.15)
 
 func spawn_edge_position(min_distance: float) -> Vector3:
 	var player_dir := Vector2(player.global_position.x, player.global_position.z)
@@ -3237,7 +3370,7 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 		enemy.add_to_group("slingshot_peasants")
 	var base_health := 8 if is_super_rare else (4 if is_rare_miniboss else 2)
 	var health := scaled_enemy_health(base_health)
-	var available_traits: Array[String] = ["speed", "resurrection", "fire", "bubble"]
+	var available_traits: Array[String] = ["speed", "resurrection", "fire", "bubble", "armor", "venom_guard", "fire_guard"]
 	var rare_traits: Array[String] = []
 	var ability_count := 2 if is_super_rare else (1 if is_rare_miniboss else 0)
 	for i in range(ability_count):
@@ -3247,7 +3380,7 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 	enemy.set_meta("health", health)
 	enemy.set_meta("max_health", health)
 	enemy.set_meta("experience_tier", "boss" if is_super_rare else ("mini_boss" if is_rare_miniboss else "common"))
-	enemy.set_meta("experience_value", 12 if is_super_rare else (5 if is_rare_miniboss else 1))
+	enemy.set_meta("experience_value", swarm_experience(12 if is_super_rare else (5 if is_rare_miniboss else 1)))
 	enemy.set_meta("is_miniboss", is_miniboss)
 	enemy.set_meta("is_super_rare", is_super_rare)
 	enemy.set_meta("rare_traits", rare_traits)
@@ -3279,11 +3412,12 @@ func spawn_peasant(use_slingshot: bool = false, is_debug_spawn: bool = false) ->
 
 func spawn_desert_mob(is_snake: bool, is_debug_spawn: bool = false) -> void:
 	var spawn_roll := round_rng.randf()
-	var is_super_rare := spawn_roll < 0.10
-	var is_rare_miniboss := spawn_roll >= 0.10 and spawn_roll < 0.40
+	var chances := rare_enemy_spawn_chances()
+	var is_super_rare := spawn_roll < chances.x
+	var is_rare_miniboss := spawn_roll >= chances.x and spawn_roll < chances.x + chances.y
 	var is_miniboss := is_super_rare or is_rare_miniboss
 	var special_trait := "double_spit" if is_snake else "sand_aura"
-	var available_traits: Array[String] = ["resurrection", "bubble", "speed"]
+	var available_traits: Array[String] = ["resurrection", "bubble", "speed", "armor", "venom_guard", "fire_guard"]
 	var rare_traits: Array[String] = []
 	if is_rare_miniboss or is_super_rare:
 		rare_traits.append(special_trait)
@@ -3311,7 +3445,7 @@ func spawn_desert_mob(is_snake: bool, is_debug_spawn: bool = false) -> void:
 	enemy.set_meta("health", health)
 	enemy.set_meta("max_health", health)
 	enemy.set_meta("experience_tier", "boss" if is_super_rare else ("mini_boss" if is_rare_miniboss else "common"))
-	enemy.set_meta("experience_value", 12 if is_super_rare else (5 if is_rare_miniboss else 1))
+	enemy.set_meta("experience_value", swarm_experience(12 if is_super_rare else (5 if is_rare_miniboss else 1)))
 	enemy.set_meta("contact_damage", scaled_enemy_damage(4 if is_super_rare else (2 if is_rare_miniboss else 1)))
 	enemy.set_meta("move_speed_multiplier", (1.5 if rare_traits.has("speed") else 1.0) * enemy_speed_multiplier())
 	enemy.set_meta("attack_interval", (0.82 if rare_traits.has("speed") else 1.25) / enemy_speed_multiplier())
@@ -3346,14 +3480,20 @@ func spawn_desert_mob(is_snake: bool, is_debug_spawn: bool = false) -> void:
 			"double_spit": "ДВОЙНОЙ ПЛЕВОК",
 			"resurrection": "ВОСКРЕШЕНИЕ",
 			"bubble": "БАБЛ-ЩИТ",
-			"speed": "СКОРОСТЬ"
+			"speed": "СКОРОСТЬ",
+			"armor": "БРОНЯ",
+			"venom_guard": "ЯДОСТОЙКОСТЬ",
+			"fire_guard": "ОГНЕСТОЙКОСТЬ"
 		}
 		var ability_colors := {
 			"sand_aura": Color("e4bd5b"),
 			"double_spit": Color("a9e85e"),
 			"resurrection": Color("d58aff"),
 			"bubble": Color("65e8ff"),
-			"speed": Color("82e8ff")
+			"speed": Color("82e8ff"),
+			"armor": Color("b1b8c2"),
+			"venom_guard": Color("a9e85e"),
+			"fire_guard": Color("ff9a42")
 		}
 		var ability_text := ""
 		for trait_id in rare_traits:
@@ -3572,7 +3712,7 @@ func spawn_dog(is_debug_spawn: bool = false) -> void:
 	dog.set_meta("health", dog_health)
 	dog.set_meta("max_health", dog_health)
 	dog.set_meta("experience_tier", "common")
-	dog.set_meta("experience_value", 1)
+	dog.set_meta("experience_value", swarm_experience(1))
 	dog.set_meta("is_dog", true)
 	dog.set_meta("is_slingshot", false)
 	dog.set_meta("is_miniboss", false)
@@ -3634,7 +3774,7 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 		add_ball(parent, Vector3(-0.095, 1.42, -0.245), Vector3(0.045, 0.045, 0.025), eye_glow)
 		add_ball(parent, Vector3(0.095, 1.42, -0.245), Vector3(0.045, 0.045, 0.025), eye_glow)
 	if not rare_traits.is_empty():
-		var ability_names := {"speed": "СКОРОСТЬ", "resurrection": "ВОСКРЕШЕНИЕ", "fire": "ПОЖАР", "bubble": "БАБЛ-ЩИТ"}
+		var ability_names := {"speed": "СКОРОСТЬ", "resurrection": "ВОСКРЕШЕНИЕ", "fire": "ПОЖАР", "bubble": "БАБЛ-ЩИТ", "armor": "БРОНЯ", "venom_guard": "ЯДОСТОЙКОСТЬ", "fire_guard": "ОГНЕСТОЙКОСТЬ"}
 		var ability_text := ""
 		for trait_id in rare_traits:
 			if not ability_text.is_empty(): ability_text += " · "
@@ -3648,7 +3788,7 @@ func make_peasant_variant(parent: Node3D, variant: int, use_slingshot: bool = fa
 		ability_label.pixel_size = 0.006
 		ability_label.outline_size = 6
 		ability_label.outline_modulate = Color("100d14")
-		var trait_colors := {"speed": Color("82e8ff"), "resurrection": Color("d58aff"), "fire": Color("ff9a42"), "bubble": Color("65e8ff")}
+		var trait_colors := {"speed": Color("82e8ff"), "resurrection": Color("d58aff"), "fire": Color("ff9a42"), "bubble": Color("65e8ff"), "armor": Color("b1b8c2"), "venom_guard": Color("a9e85e"), "fire_guard": Color("ff9a42")}
 		ability_label.modulate = Color("ffe07a") if rare_traits.size() > 1 else trait_colors.get(rare_traits[0], Color.WHITE)
 		parent.add_child(ability_label)
 	if rare_traits.has("bubble"):
@@ -4053,9 +4193,8 @@ func update_peasants(delta: float) -> void:
 		if bool(enemy.get_meta("pitchfork_attacking", false)):
 			enemy.velocity = Vector3.ZERO
 		elif distance > 1.4:
-			var overtime_speedup := 1.0 + maxf(0.0, round_elapsed - 60.0) * 0.10 if current_round == 1 else 1.0
 			var rare_speed := float(enemy.get_meta("move_speed_multiplier", 1.0))
-			enemy.velocity = toward.normalized() * 3.0 * overtime_speedup * rare_speed
+			enemy.velocity = toward.normalized() * 3.0 * rare_speed
 		else:
 			enemy.velocity = Vector3.ZERO
 			var attack_clock := float(enemy.get_meta("attack_clock")) - delta
@@ -4142,7 +4281,7 @@ func update_desert_mob(enemy: CharacterBody3D, delta: float) -> void:
 					storm_part.rotation.y = sin(clock * 2.4 + float(i) * 1.7) * 0.13
 			var aura_clock := float(enemy.get_meta("sand_aura_clock", 0.0)) - delta
 			if distance <= 2.2 and aura_clock <= 0.0:
-				damage_player(int(enemy.get_meta("contact_damage", 1)))
+				damage_player(int(enemy.get_meta("contact_damage", 10)))
 				aura_clock = 0.85
 			enemy.set_meta("sand_aura_clock", maxf(aura_clock, 0.0))
 	enemy.move_and_slide()
@@ -4171,7 +4310,7 @@ func strike_with_desert_scorpion(enemy: CharacterBody3D) -> void:
 	if not is_instance_valid(enemy) or screen != "game":
 		return
 	if enemy.global_position.distance_to(player.global_position) <= 2.7:
-		damage_player(int(enemy.get_meta("contact_damage", 1)))
+		damage_player(int(enemy.get_meta("contact_damage", 10)))
 
 func animate_desert_snake_spit(enemy: CharacterBody3D) -> void:
 	if not is_instance_valid(enemy):
@@ -4207,7 +4346,7 @@ func launch_desert_snake_spit(enemy: CharacterBody3D) -> void:
 	var direction: Vector3 = player.global_position + Vector3(0, 0.75, 0) - origin
 	direction.y *= 0.18
 	if direction.length_squared() < 0.001: return
-	launch_hostile_projectile(origin, direction.normalized(), "poison", int(enemy.get_meta("contact_damage", 1)), true)
+	launch_hostile_projectile(origin, direction.normalized(), "poison", int(enemy.get_meta("contact_damage", 10)), true)
 
 func launch_hostile_projectile(at: Vector3, direction: Vector3, projectile_type: String, damage: int, poison: bool = false) -> void:
 	var projectile := Node3D.new()
@@ -4270,7 +4409,7 @@ func update_player_poison(delta: float) -> void:
 	if poison_tick_clock <= 0.0:
 		poison_ticks_remaining -= 1
 		poison_tick_clock = 1.0
-		damage_player(1)
+		damage_player(scaled_enemy_damage(1))
 
 func update_dog(enemy: CharacterBody3D, toward: Vector3, distance: float, delta: float) -> void:
 	if bool(enemy.get_meta("dog_attacking", false)):
@@ -4391,7 +4530,7 @@ func apply_dog_bite_hit(enemy: CharacterBody3D, serial: int) -> void:
 	query.exclude = [enemy.get_rid()]
 	for result in get_world_3d().direct_space_state.intersect_shape(query, 12):
 		if result.get("collider") == player:
-			damage_player(int(enemy.get_meta("contact_damage", 1)))
+			damage_player(int(enemy.get_meta("contact_damage", 10)))
 			return
 
 func update_bubble_shield(enemy: CharacterBody3D, delta: float) -> void:
@@ -4483,7 +4622,7 @@ func _on_miniboss_fire_body_entered(body: Node3D, fire: Area3D) -> void:
 	if screen != "game" or body != player or not is_instance_valid(fire) or bool(fire.get_meta("hit_player", false)):
 		return
 	fire.set_meta("hit_player", true)
-	damage_player(int(fire.get_meta("damage", 1)))
+	damage_player(int(fire.get_meta("damage", 10)))
 
 func update_fire_trails(delta: float) -> void:
 	for i in range(fire_trails.size() - 1, -1, -1):
@@ -4595,7 +4734,7 @@ func apply_pitchfork_hit(enemy: CharacterBody3D, serial: int) -> void:
 	query.exclude = [enemy.get_rid()]
 	for result in get_world_3d().direct_space_state.intersect_shape(query, 12):
 		if result.get("collider") == player:
-			damage_player(int(enemy.get_meta("contact_damage", 1)))
+			damage_player(int(enemy.get_meta("contact_damage", 10)))
 			return
 
 func update_slingshot_peasant(enemy: CharacterBody3D, toward: Vector3, distance: float, delta: float) -> void:
@@ -4679,7 +4818,7 @@ func fire_slingshot_stone(enemy: CharacterBody3D) -> void:
 	add_ball(rock, Vector3.ZERO, Vector3(0.27, 0.22, 0.25), material(Color("625b50"), 0.97))
 	add_child(rock)
 	rock.global_position = origin
-	rock.set_meta("damage", int(enemy.get_meta("contact_damage", 1)))
+	rock.set_meta("damage", int(enemy.get_meta("contact_damage", 10)))
 	rock.body_entered.connect(_on_stone_projectile_body_entered.bind(rock))
 	stone_projectiles.append({"node": rock, "velocity": direction * 12.0 + Vector3(0, 1.0, 0), "life": 2.5})
 
@@ -4712,17 +4851,137 @@ func _on_stone_projectile_body_entered(body: Node3D, rock: Area3D) -> void:
 	if body != player:
 		return
 	rock.set_meta("spent", true)
-	damage_player(int(rock.get_meta("damage", 1)))
+	damage_player(int(rock.get_meta("damage", 10)))
 	rock.queue_free()
 
-func damage_enemy(target: Node, amount: int) -> void:
-	if not is_instance_valid(target): return
-	if bool(target.get_meta("resurrection_animating", false)): return
+func heal_from_kill(amount: int) -> void:
+	var allowed := mini(maxi(0, 15 - healing_used), maxi(0, amount))
+	healing_used += allowed
+	player_health = mini(player_max_health, player_health + allowed)
+
+func spawn_combat_number(target: Node3D, amount: int, critical: bool, source: String) -> void:
+	if combat_numbers_active >= 45 or not is_instance_valid(target): return
+	var label := Label3D.new()
+	label.text = ("%d!" if critical else "%d") % amount
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.no_depth_test = true
+	label.font_size = 34 if critical else 26
+	label.pixel_size = 0.008
+	label.outline_size = 5
+	label.modulate = Color("ffd66b") if critical else (Color("90d75d") if source == "poison" else Color("f5e5ce"))
+	add_child(label)
+	label.global_position = target.global_position + Vector3(round_rng.randf_range(-0.25, 0.25), 1.65, 0)
+	combat_numbers_active += 1
+	var tween := create_tween()
+	tween.tween_property(label, "position:y", label.position.y + 0.85, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_callback(func():
+		combat_numbers_active = maxi(0, combat_numbers_active - 1)
+		if is_instance_valid(label): label.queue_free()
+	)
+
+func update_status_label(target: Node, statuses: Dictionary) -> void:
+	var label := target.get_node_or_null("CombatStatusLabel") as Label3D
+	if statuses.is_empty():
+		if is_instance_valid(label): label.queue_free()
+		return
+	if not is_instance_valid(label):
+		label = Label3D.new()
+		label.name = "CombatStatusLabel"
+		label.position = Vector3(0, 2.45, 0)
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.font_size = 24
+		label.pixel_size = 0.006
+		label.outline_size = 5
+		target.add_child(label)
+	var names := {"poison": "ЯД", "bleed": "КРОВЬ", "burn": "ОГОНЬ"}
+	var parts: Array[String] = []
+	for effect in statuses:
+		parts.append("%s ×%d" % [String(names.get(effect, effect)), int(statuses[effect]["stacks"])])
+	label.text = " · ".join(parts)
+	label.modulate = Color("a5e870") if statuses.has("poison") else (Color("ffb454") if statuses.has("burn") else Color("ef7777"))
+
+func apply_enemy_status(target: Node, effect: String) -> void:
+	if not is_instance_valid(target) or target.is_queued_for_deletion(): return
+	var statuses: Dictionary = target.get_meta("combat_statuses", {})
+	var status: Dictionary = statuses.get(effect, {"stacks": 0, "remaining": 0.0, "tick": 1.0})
+	status["stacks"] = mini(Balance.MAX_DOT_STACKS, int(status["stacks"]) + 1)
+	status["remaining"] = 3.0
+	statuses[effect] = status
+	target.set_meta("combat_statuses", statuses)
+	update_status_label(target, statuses)
+	if not target.is_in_group("combat_status_enemies"): target.add_to_group("combat_status_enemies")
+
+func update_combat_status(delta: float) -> void:
+	for target in get_tree().get_nodes_in_group("combat_status_enemies"):
+		if not is_instance_valid(target) or target.is_queued_for_deletion(): continue
+		var statuses: Dictionary = target.get_meta("combat_statuses", {})
+		for effect in statuses.keys():
+			var status: Dictionary = statuses[effect]
+			status["remaining"] = float(status["remaining"]) - delta
+			status["tick"] = float(status["tick"]) - delta
+			if float(status["tick"]) <= 0.0:
+				status["tick"] = float(status["tick"]) + 1.0
+				var per_stack := 3 if String(effect) == "poison" else 4
+				damage_enemy(target, per_stack * int(status["stacks"]), String(effect), false)
+				if not is_instance_valid(target) or target.is_queued_for_deletion(): break
+			if float(status["remaining"]) <= 0.0: statuses.erase(effect)
+			else: statuses[effect] = status
+		if not is_instance_valid(target) or target.is_queued_for_deletion(): continue
+		target.set_meta("combat_statuses", statuses)
+		update_status_label(target, statuses)
+		if statuses.is_empty(): target.remove_from_group("combat_status_enemies")
+
+func trigger_combat_effects(trigger: String, target: Node, at: Vector3) -> void:
+	var chances: Dictionary = {}
+	for modifier in run_combat_modifiers:
+		if String(modifier.get("type", "")) != "trigger" or String(modifier.get("trigger", "")) != trigger: continue
+		var effect := String(modifier.get("effect", ""))
+		chances[effect] = float(chances.get(effect, 0.0)) + float(modifier.get("value", 0.0))
+	for effect in chances:
+		if round_rng.randf() >= minf(0.85, float(chances[effect])): continue
+		match String(effect):
+			"poison", "bleed", "burn": apply_enemy_status(target, String(effect))
+			"explode": combat_explosion(at)
+			"chain": combat_chain(at, target)
+
+func combat_explosion(at: Vector3) -> void:
+	var pulse := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.5
+	sphere.height = 1.0
+	pulse.mesh = sphere
+	var glow := material(Color(1.0, 0.35, 0.07, 0.46), 0.5, true)
+	glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pulse.material_override = glow
+	add_child(pulse)
+	pulse.global_position = at + Vector3(0, 0.65, 0)
+	pulse.scale = Vector3.ONE * 0.2
+	var tween := create_tween()
+	tween.tween_property(pulse, "scale", Vector3(5.6, 1.2, 5.6), 0.26).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_callback(pulse.queue_free)
+	for enemy in get_tree().get_nodes_in_group("enemies"):
+		if enemy is Node3D and is_instance_valid(enemy) and not enemy.is_queued_for_deletion():
+			var offset: Vector3 = enemy.global_position - at
+			offset.y = 0.0
+			if offset.length() <= 2.8: damage_enemy(enemy, 8, "explosion", false)
+
+func combat_chain(at: Vector3, origin: Node) -> void:
+	var candidates: Array = []
+	for enemy in get_tree().get_nodes_in_group("enemies"):
+		if enemy == origin or not (enemy is Node3D) or not is_instance_valid(enemy) or enemy.is_queued_for_deletion(): continue
+		if enemy.global_position.distance_to(at) <= 4.0: candidates.append(enemy)
+	candidates.sort_custom(func(a, b): return a.global_position.distance_squared_to(at) < b.global_position.distance_squared_to(at))
+	for i in range(mini(2, candidates.size())):
+		damage_enemy(candidates[i], 6, "chain", false)
+
+func damage_enemy(target: Node, amount: int, source: String = "melee", allow_procs: bool = true) -> void:
+	if not is_instance_valid(target) or target.is_queued_for_deletion() or screen != "game": return
+	if not target.is_in_group("enemies") or bool(target.get_meta("resurrection_animating", false)): return
 	if target.is_in_group("boss") and String(target.get_meta("boss_type", "")) == "solar_ifrit":
 		var dash_state := String(target.get_meta("ifrit_dash_state", ""))
 		if dash_state != "": return
 		var evade_cooldown := float(target.get_meta("ifrit_evasion_cooldown", 0.0))
-		if dash_state == "" and evade_cooldown <= 0.0 and round_rng.randf() < 0.32:
+		if evade_cooldown <= 0.0 and round_rng.randf() < 0.32:
 			var escape: Vector3 = target.global_position - player.global_position
 			escape.y = 0.0
 			if escape.length_squared() < 0.001: escape = Vector3.RIGHT
@@ -4736,46 +4995,92 @@ func damage_enemy(target: Node, amount: int) -> void:
 	if target.is_in_group("peasants") and bool(target.get_meta("bubble_shield_charged", false)):
 		break_bubble_shield(target as CharacterBody3D)
 		return
-	if target.is_in_group("enemies"):
-		show_enemy_hit_feedback(target)
-	if target.is_in_group("peasants"):
-		var away: Vector3 = target.global_position - player.global_position
+	var tags := Balance.source_tags(source)
+	if allow_procs and equipped_weapon_passive() == "fracture" and round_rng.randf() < 0.15: amount += 5
+	var raw := Balance.stat_value(float(amount), "damage", run_combat_modifiers, tags)
+	var crit_chance := minf(Balance.MAX_CRIT_CHANCE, Balance.stat_value(Balance.BASE_CRIT_CHANCE, "crit_chance", run_combat_modifiers, tags))
+	var critical := allow_procs and source in ["melee", "projectile"] and round_rng.randf() < crit_chance
+	if critical:
+		raw *= Balance.stat_value(Balance.BASE_CRIT_MULTIPLIER, "crit_multiplier", run_combat_modifiers, tags)
+	var traits: Array = target.get_meta("rare_traits", [])
+	var armor := (20.0 if target.is_in_group("boss") else (35.0 if bool(target.get_meta("is_miniboss", false)) else 0.0)) if tags.has("physical") else 0.0
+	if tags.has("physical") and traits.has("armor"): armor += 50.0
+	var resistance := (0.25 if target.is_in_group("boss") or traits.has("venom_guard") or String(target.get_meta("desert_type", "")) == "snake" else 0.0) if tags.has("poison") else 0.0
+	if tags.has("fire"): resistance = 0.50 if traits.has("fire_guard") else (0.20 if target.is_in_group("boss") else 0.0)
+	amount = maxi(1, roundi(raw * (1.0 - Balance.armor_reduction(armor)) * (1.0 - clampf(resistance, 0.0, 0.75))))
+	var at: Vector3 = target.global_position
+	var hp_before := boss_health if target.is_in_group("boss") else int(target.get_meta("health", 20))
+	run_damage_dealt += mini(maxi(0, hp_before), amount)
+	show_enemy_hit_feedback(target)
+	spawn_combat_number(target as Node3D, amount, critical, source)
+	if target.is_in_group("peasants") and source in ["melee", "projectile", "area", "explosion", "chain"]:
+		var away: Vector3 = at - player.global_position
 		away.y = 0.0
 		if away.length_squared() > 0.001:
-			away = away.normalized()
-			target.set_meta("knockback_velocity", away * 3.6 * run_knockback_multiplier)
+			target.set_meta("knockback_velocity", away.normalized() * 3.6 * run_knockback_multiplier)
 			target.set_meta("knockback_time", 0.16)
 	if target.is_in_group("boss"):
 		boss_health = maxi(0, boss_health - amount)
 		if boss_health <= 0:
-			award_meta_experience(selected_character, 100)
-			spawn_experience_orb(target.global_position, 30, "main_boss")
+			run_enemies_killed += 1
+			if not debug_run: award_meta_experience(selected_character, 100)
+			spawn_experience_orb(at, 30, "main_boss")
 			try_drop_boss_weapon(target)
-			finish_run(true)
-		return
-	var hp := int(target.get_meta("health", 2)) - amount
-	target.set_meta("health", hp)
-	if hp <= 0:
-		var rare_traits: Array = target.get_meta("rare_traits", [])
-		if bool(target.get_meta("is_miniboss", false)) and rare_traits.has("resurrection") and not bool(target.get_meta("resurrected", false)):
-			target.set_meta("resurrected", true)
-			target.set_meta("health", int(target.get_meta("max_health", 4)))
-			target.set_meta("attack_clock", 0.45)
-			target.set_meta("knockback_time", 0.0)
-			animate_miniboss_resurrection(target as CharacterBody3D)
+			target.queue_free()
+			if is_instance_valid(boss_charge_line): boss_charge_line.visible = false
+			if is_instance_valid(boss_jump_marker): boss_jump_marker.visible = false
+			boss = null
+			if swarm_active:
+				open_swarm_checkpoint()
+			else:
+				finish_run(true)
 			return
-		if not bool(target.get_meta("debug_spawn", false)):
-			round_kills += 1
-		if bool(target.get_meta("is_miniboss", false)) and not bool(target.get_meta("debug_spawn", false)):
-			try_drop_boss_weapon(target)
-		award_meta_experience(selected_character, 10)
-		var orb_tier := String(target.get_meta("experience_tier", experience_tier_for_enemy(target)))
-		var orb_value := int(target.get_meta("experience_value", experience_for_tier(orb_tier)))
-		spawn_experience_orb(target.global_position, orb_value, orb_tier)
-		register_enemy_defeated(selected_map)
-		target.remove_from_group("peasants")
-		target.remove_from_group("enemies")
-		target.queue_free()
+		if allow_procs:
+			trigger_combat_effects("on_hit", target, at)
+			if critical: trigger_combat_effects("on_crit", target, at)
+		return
+	var hp := int(target.get_meta("health", 20)) - amount
+	target.set_meta("health", hp)
+	if hp > 0:
+		if allow_procs:
+			trigger_combat_effects("on_hit", target, at)
+			if critical: trigger_combat_effects("on_crit", target, at)
+		return
+	var rare_traits: Array = target.get_meta("rare_traits", [])
+	if bool(target.get_meta("is_miniboss", false)) and rare_traits.has("resurrection") and not bool(target.get_meta("resurrected", false)):
+		target.set_meta("resurrected", true)
+		target.set_meta("health", int(target.get_meta("max_health", 40)))
+		target.set_meta("attack_clock", 0.45)
+		target.set_meta("knockback_time", 0.0)
+		animate_miniboss_resurrection(target as CharacterBody3D)
+		return
+	var passive := equipped_weapon_passive()
+	if passive in ["siphon", "devour"] and weapon_siphon_clock <= 0.0:
+		heal_from_kill(10)
+		weapon_siphon_clock = 0.8 if passive == "devour" else 2.0
+	elif passive == "momentum":
+		dash_cooldown_timer = maxf(0.0, dash_cooldown_timer - 0.15)
+	if run_life_on_kill > 0: heal_from_kill(run_life_on_kill)
+	if not bool(target.get_meta("debug_spawn", false)):
+		round_kills += 1
+		run_enemies_killed += 1
+	if bool(target.get_meta("is_miniboss", false)) and not bool(target.get_meta("debug_spawn", false)):
+		try_drop_boss_weapon(target)
+	elif not bool(target.get_meta("debug_spawn", false)):
+		try_drop_gem(0.015)
+	if not debug_run and not bool(target.get_meta("debug_spawn", false)): award_meta_experience(selected_character, 10)
+	var orb_tier := String(target.get_meta("experience_tier", experience_tier_for_enemy(target)))
+	var orb_value := int(target.get_meta("experience_value", experience_for_tier(orb_tier)))
+	spawn_experience_orb(at, orb_value, orb_tier)
+	if not debug_run and not bool(target.get_meta("debug_spawn", false)): register_enemy_defeated(selected_map)
+	target.remove_from_group("peasants")
+	target.remove_from_group("enemies")
+	target.queue_free()
+	if source in ["melee", "projectile", "poison", "bleed", "burn"]:
+		trigger_combat_effects("on_kill", target, at)
+	if allow_procs and source in ["melee", "projectile"]:
+		trigger_combat_effects("on_hit", target, at)
+		if critical: trigger_combat_effects("on_crit", target, at)
 
 func animate_miniboss_resurrection(enemy: CharacterBody3D) -> void:
 	if not is_instance_valid(enemy): return
@@ -4843,11 +5148,13 @@ func show_enemy_hit_feedback(target: Node3D) -> void:
 	target.set_meta("hit_flash_id", flash_id)
 	for mesh in target.find_children("*", "MeshInstance3D", true, false):
 		(mesh as MeshInstance3D).material_overlay = red_flash_material
+	var target_ref: WeakRef = weakref(target)
 	var fade := create_tween()
 	fade.tween_interval(0.11)
 	fade.tween_callback(func():
-		if not is_instance_valid(target) or int(target.get_meta("hit_flash_id", -1)) != flash_id: return
-		for mesh in target.find_children("*", "MeshInstance3D", true, false):
+		var live = target_ref.get_ref()
+		if not is_instance_valid(live) or int(live.get_meta("hit_flash_id", -1)) != flash_id: return
+		for mesh in live.find_children("*", "MeshInstance3D", true, false):
 			(mesh as MeshInstance3D).material_overlay = null
 	)
 	var origin := target.global_position + Vector3(0, 0.95, 0)
@@ -4922,8 +5229,9 @@ func update_experience_orbs(delta: float) -> void:
 		if distance <= 0.65:
 			_on_experience_orb_body_entered(player, orb)
 			continue
-		if distance < 3.5:
-			var strength := 1.0 - distance / 3.5
+		var pickup_radius := 3.5 * (1.0 + run_magnet_bonus)
+		if distance < pickup_radius:
+			var strength := 1.0 - distance / pickup_radius
 			var speed := lerpf(0.45, 3.2, strength * strength)
 			orb.global_position += toward.normalized() * speed * delta
 
@@ -5025,6 +5333,14 @@ func poll_active_claw_collisions() -> void:
 
 func award_experience(amount: int) -> void:
 	if amount <= 0: return
+	var passive := equipped_weapon_passive()
+	if passive in ["harvest", "rich_harvest"]:
+		var bonus := 0.35 if passive == "rich_harvest" else 0.20
+		run_xp_fraction += float(amount) * bonus
+		var extra := floori(run_xp_fraction + 0.00001)
+		run_xp_fraction -= float(extra)
+		amount += extra
+	run_xp_collected += amount
 	experience += amount
 	while experience >= experience_to_next_level:
 		experience -= experience_to_next_level
@@ -5443,25 +5759,97 @@ func update_boss_gait(delta: float) -> void:
 	else:
 		for leg in boss_legs: leg.rotation.x = move_toward(leg.rotation.x, 0.0, delta * 4.0)
 
+func bank_swarm_loot(fraction: float) -> void:
+	if debug_run:
+		pending_swarm_gems.clear()
+		pending_swarm_loot.clear()
+		checkpoint_loot_count = 0
+		return
+	var keep := ceili(float(pending_swarm_loot.size()) * clampf(fraction, 0.0, 1.0))
+	checkpoint_loot_count = keep
+	# Shuffle before banking so the retained half is not always the oldest loot.
+	while pending_swarm_loot.size() > 0:
+		var index := round_rng.randi_range(0, pending_swarm_loot.size() - 1)
+		var item = pending_swarm_loot[index]
+		pending_swarm_loot.remove_at(index)
+		if keep > 0:
+			get_weapon_collection(selected_character).append(item)
+			keep -= 1
+	var gem_keep := ceili(float(pending_swarm_gems.size()) * clampf(fraction, 0.0, 1.0))
+	checkpoint_loot_count += gem_keep
+	while not pending_swarm_gems.is_empty():
+		var index := round_rng.randi_range(0, pending_swarm_gems.size() - 1)
+		var gem: Dictionary = pending_swarm_gems[index]
+		pending_swarm_gems.remove_at(index)
+		if gem_keep > 0:
+			profile["gem_inventory"].append(gem)
+			gem_keep -= 1
+	save_profile()
+
+func try_drop_gem(chance: float) -> void:
+	if debug_run or round_rng.randf() >= chance: return
+	var gem := Gems.roll(round_rng, balance_wave(), difficulty_rank())
+	if swarm_active:
+		pending_swarm_gems.append(gem)
+	else:
+		profile["gem_inventory"].append(gem)
+		profile_save_pending = true
+	show_achievement_popup("ГЕМ · " + String(Gems.RARITY_NAMES[gem["rarity"]]), String(gem["name"]) + ("\nДобыча SWARM" if swarm_active else "\nДобавлен в инвентарь"))
+
+func open_swarm_checkpoint() -> void:
+	var old_wave := balance_wave()
+	current_round += 1
+	round_elapsed = 0.0
+	round_spawn_clock = 0.5
+	refresh_enemy_scaling(old_wave, enemy_speed_multiplier())
+	show_screen("checkpoint")
+
+func continue_swarm(with_curse: bool) -> void:
+	if screen != "checkpoint": return
+	if with_curse and run_curses < 3:
+		var old_speed := enemy_speed_multiplier()
+		run_curses += 1
+		refresh_enemy_scaling(balance_wave(), old_speed)
+	show_screen("game")
+
+func leave_run_to_menu() -> void:
+	if swarm_active: bank_swarm_loot(0.5)
+	save_profile()
+	current_round = 0
+	show_screen("menu")
+
 func finish_run(won: bool) -> void:
 	if screen not in ["game", "pause", "developer"]: return
-	if won and selected_difficulty == "normal":
+	if won and not debug_run and selected_difficulty == "normal":
 		profile["normal_completed"] = true
+	if not won and swarm_active: bank_swarm_loot(0.5)
 	save_profile()
 	level_choice_open = false
 	level_up_overlay.visible = false
 	attack_busy = false
-	current_round = 0
-	if won:
+	dash_serial += 1
+	if won and not swarm_active:
 		show_screen("victory")
-		await get_tree().create_timer(2.8).timeout
-		if screen == "victory": show_screen("menu")
 	else:
+		current_round = 0
 		show_screen("defeat")
 
+func start_swarm() -> void:
+	if screen != "victory": return
+	var old_wave := balance_wave()
+	var old_speed := enemy_speed_multiplier()
+	swarm_active = true
+	swarm_elapsed = 0.0
+	current_round = 5
+	refresh_enemy_scaling(old_wave, old_speed)
+	round_elapsed = 0.0
+	round_spawn_clock = 0.5
+	round_kills = 0
+	show_screen("game")
+
 func try_drop_boss_weapon(source: Node) -> void:
-	if not is_instance_valid(source):
-		return
+	if debug_run or not is_instance_valid(source): return
+	try_drop_gem(0.45 if source.is_in_group("main_boss") else (0.20 if source.is_in_group("super_boss") else 0.10))
 	var base_chance := 0.0
 	if source.is_in_group("main_boss"):
 		base_chance = 0.45 + float(difficulty_rank()) * 0.05
@@ -5469,46 +5857,37 @@ func try_drop_boss_weapon(source: Node) -> void:
 		base_chance = 0.22 + float(difficulty_rank()) * 0.03
 	elif source.is_in_group("mini_boss"):
 		base_chance = 0.12 + float(difficulty_rank()) * 0.02
-	else:
-		return
-	var drop_chance := minf(0.60, base_chance)
+	else: return
+	var drop_chance := minf(0.90, base_chance + 0.15 * run_curses)
 	if round_rng.randf() >= drop_chance:
-		show_achievement_popup("ОРУЖИЕ НЕ ВЫПАЛО", "Шанс добычи был %d%%. Побеждай боссов снова." % roundi(drop_chance * 100.0))
+		show_achievement_popup("ОРУЖИЕ НЕ ВЫПАЛО", "Шанс добычи был %d%%." % roundi(drop_chance * 100.0))
 		return
+	var step := float(difficulty_rank()) + minf(5.0, float(maxi(0, balance_wave() - 1)) * 0.15)
+	var roll := round_rng.randf()
+	var legendary_chance := 0.05 + step * 0.02
+	var rare_chance := 0.25 + step * 0.02
+	var rarity := "legendary" if roll < legendary_chance else ("rare" if roll < legendary_chance + rare_chance else "common")
+	var candidates: Array[String] = []
+	for base_id in weapon_ids_for_character(selected_character):
+		if String(WEAPON_DATA[base_id]["rarity"]) == rarity: candidates.append(base_id)
+	if candidates.is_empty(): return
+	var base_id := candidates[round_rng.randi_range(0, candidates.size() - 1)]
 	var collection := get_weapon_collection(selected_character)
-	var available: Array[String] = []
-	for weapon_id in weapon_ids_for_character(selected_character):
-		if not collection.has(weapon_id):
-			available.append(weapon_id)
-	if available.is_empty():
-		award_meta_experience(selected_character, 40)
-		show_achievement_popup("ДУБЛИКАТ РАЗОБРАН", "Все оружия героя уже собраны. Получено 40 мета-опыта.")
-		return
-	var difficulty_step := float(difficulty_rank())
-	var legendary_chance := 0.05 + difficulty_step * 0.02
-	var rare_chance := 0.25 + difficulty_step * 0.02
-	var rarity_roll := round_rng.randf()
-	var wanted_rarity := "legendary" if rarity_roll < legendary_chance else ("rare" if rarity_roll < legendary_chance + rare_chance else "common")
-	var matching: Array[String] = []
-	for weapon_id in available:
-		if String(WEAPON_DATA[weapon_id].rarity) == wanted_rarity:
-			matching.append(weapon_id)
-	if matching.is_empty():
-		matching = available
-	var weapon_id := matching[round_rng.randi_range(0, matching.size() - 1)]
-	collection.append(weapon_id)
-	var collection_key := "zombie_weapon_collection" if selected_character == "zombie" else "bat_weapon_collection"
-	profile[collection_key] = collection
-	var equipped_key := "zombie_equipped_weapon" if selected_character == "zombie" else "bat_equipped_weapon"
-	if String(profile[equipped_key]).is_empty():
-		profile[equipped_key] = weapon_id
-		apply_equipped_weapon_visuals(zombie_visual, "zombie")
-		apply_equipped_weapon_visuals(bat_visual, "bat")
-	save_profile()
-	var weapon: Dictionary = WEAPON_DATA[weapon_id]
-	var rarity_name := String(WEAPON_RARITY_NAMES[weapon.rarity])
-	var equipped_text := "Оружие сразу экипировано." if String(profile[equipped_key]) == weapon_id else "Оно ждёт в инвентаре героя."
-	show_achievement_popup("ОРУЖИЕ · " + rarity_name, "%s\n%s\n%s" % [String(weapon.name), String(weapon.effect), equipped_text])
+	var recent: Array = collection.duplicate()
+	if swarm_active: recent.append_array(pending_swarm_loot)
+	var previous: Dictionary = {}
+	for index in range(recent.size() - 1, -1, -1):
+		if String(recent[index].get("base_id", "")) == base_id:
+			previous = recent[index]
+			break
+	var item := roll_weapon_instance(base_id, "", previous, balance_wave() + difficulty_rank() * 2)
+	if swarm_active:
+		pending_swarm_loot.append(item)
+	else:
+		collection.append(item)
+		save_profile()
+	var base: Dictionary = WEAPON_DATA[base_id]
+	show_achievement_popup("ОРУЖИЕ · " + String(WEAPON_RARITY_NAMES[rarity]), weapon_instance_name(item) + ("\nДобыча SWARM. Сохрани на рубеже." if swarm_active else "\nПредмет добавлен в сумку героя."))
 
 func make_blood_effect_assets() -> void:
 	var image := Image.create(9, 9, false, Image.FORMAT_RGBA8)
@@ -5524,7 +5903,10 @@ func make_blood_effect_assets() -> void:
 
 func damage_player(amount: int) -> void:
 	if player_health <= 0 or invulnerable: return
-	player_health = maxi(0, player_health - amount)
+	zombie_regen_clock = 0.0
+	regen_fraction = 0.0
+	var reduction := Balance.armor_reduction(run_armor)
+	player_health = maxi(0, player_health - maxi(1, roundi(float(amount) * (1.0 - reduction))))
 	red_flash_timer = 0.16
 	set_player_red_flash(true)
 	spawn_blood_sprays()
